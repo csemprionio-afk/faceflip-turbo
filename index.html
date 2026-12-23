@@ -162,6 +162,7 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
   <div class="card">
     <h3 style="margin-bottom:6px"><span class="n">3</span>Qualità</h3>
         <div class="row"><label>Mani e cibo davanti al viso<small>Lascia visibili mani, panino, bicchiere… sopra la bocca</small></label><select id="oOcc"><option value="auto" selected>Automatica</option><option value="precise">Sempre precisa</option><option value="no">No</option></select></div>
+    <div class="row"><label>Realismo<small>Stessa grana, nitidezza e mosso della scena: il volto non sembra "incollato"</small></label><select id="oReal"><option value="on" selected>Sì</option><option value="no">No</option></select></div>
     <div class="row"><label>Punti del volto<small>Precisi: 68 punti (HRFFA), volto più fermo nei video · Automatico: precisi solo in Qualità massima</small></label><select id="oLm"><option value="auto" selected>Automatico</option><option value="hi">Precisi</option><option value="fast">Veloci</option></select></div>
     <div class="row" id="pbRow"><label>Dettaglio cinema 512 (foto)<small>Solo Qualità massima: sui volti grandi lavora a 512 px (4× più lento)</small></label><select id="oPb"><option value="auto" selected>Automatico</option><option value="on">Sempre</option><option value="no">No</option></select></div>
     <div class="row"><label>Volto più nitido<small>Ricostruisce i dettagli del viso (GPEN)</small></label><select id="oEnh"><option value="photo" selected>Foto e GIF</option><option value="all">Anche nei video</option><option value="no">No</option></select></div>
@@ -228,6 +229,12 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const frame=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));
+/* diario dei crash: se il telefono chiude l'app a metà lavoro, alla riapertura lo so e passo alla modalità sicura */
+const CJ={set(st){try{localStorage.setItem('ff_stage',JSON.stringify({st,t:Date.now()}))}catch(e){}},clear(){try{localStorage.removeItem('ff_stage')}catch(e){}}};
+let SAFE=(()=>{try{return localStorage.getItem('ff_safe')==='1'}catch(e){return false}})();
+const CRASHED=(()=>{try{const j=JSON.parse(localStorage.getItem('ff_stage')||'null');localStorage.removeItem('ff_stage');if(j&&Date.now()-j.t<864e5){localStorage.setItem('ff_safe','1');SAFE=true;return j}}catch(e){}return null})();
+window.addEventListener('error',e=>{try{localStorage.setItem('ff_lasterr',String(e.message||e.error))}catch(_){}});
+window.addEventListener('unhandledrejection',e=>{const m=(e.reason&&(e.reason.message||e.reason))||'errore';try{localStorage.setItem('ff_lasterr',String(m))}catch(_){}if(!/cancel|abort/i.test(m))toast('Errore: '+m,6000)});
 function toast(m,ms=3500){const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),ms)}
 function busy(t){$('#busyTxt').textContent=t;$('#busy').classList.remove('hidden')}
 function busyEnd(){$('#busy').classList.add('hidden')}
@@ -298,6 +305,8 @@ async function loadPacked(name,onB,label){
   STEP='preparo '+label;let b=await assemble(skel,q8,meta,p=>$('#ldTxt').textContent&&label&&($('#ldTxt').textContent='Preparo '+label+'… '+Math.round(p*100)+'%'));q8=null;
   STEP='avvio '+label;await frame();const s=await makeSession(b,name);b=null;return s.s}
 /* modelli facoltativi: scaricati solo quando l'opzione serve */
+/* libero la memoria dei modelli che non servono al lavoro di adesso (si ricaricano dal telefono, senza internet) */
+async function freeModels(keep){for(const k of['hs','hsarc','enh','occ','occf','hrf','lpenc','lpgen','lpgen32','dep'])if(M[k]&&!keep.includes(k)){try{await M[k].release()}catch(e){}M[k]=null}}
 async function ensureExtra(name,label){
   if(M[name])return M[name];
   const total=MAN[name+'.skel'].size+MAN[(Q8OF[name]||name)+'.q8'].size;let got=0;
@@ -306,6 +315,7 @@ async function ensureExtra(name,label){
 /* sceglie da solo il motore più veloce per ogni modello: grafica (WebGPU) o processore (WASM, più nuclei) */
 const SHAPES={det:{_det:[1,3,640,640]},arc:{src:[1,3,224,224]},pred:{emb_in:[1,512],feat_in:[1,512,7,7]},swap:{img:[1,3,224,224]},occ:{img:[1,3,224,224]},occf:{img:[1,3,224,224]},enh:{img:[1,3,256,256]},hs:{source:[1,512],target:[1,3,256,256]},hsarc:{input:[1,3,112,112]},hrf:{input:[1,3,256,256]},lpenc:{input:[1,3,256,256]},lpgen:{fv:[1,32,16,64,64],src:[1,21,3],tgt:[1,21,3],eye_in:[1,66],lip_in:[1,65],eye_w:[1],lip_w:[1]},lpgen32:{fv:[1,32,16,64,64],src:[1,21,3],tgt:[1,21,3],eye_in:[1,66],lip_in:[1,65],eye_w:[1],lip_w:[1]},dep:{pixel_values:[1,3,518,518]}};
 const EPC=(()=>{try{return JSON.parse(localStorage.getItem('ff_epc')||'{}')}catch(e){return{}}})();
+if(CRASHED&&/^gpu:/.test(CRASHED.st)){EPC[CRASHED.st.slice(4)]='wasm';try{localStorage.setItem('ff_epc',JSON.stringify(EPC))}catch(e){}}
 function feedsFor(s,label){const sh=SHAPES[label]||{},f={};for(const n of s.inputNames){const d=sh[n]||sh._det||[1,3,224,224];f[n]=new ort.Tensor('float32',new Float32Array(d.reduce((a,b)=>a*b,1)).fill(.5),d)}return f}
 const withTimeout=(pr,ms)=>Promise.race([pr,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))]);
 async function timeRun(s,label,lim=60000){const f=feedsFor(s,label);const t0=performance.now();await withTimeout(s.run(f),lim);const t=performance.now();await withTimeout(s.run(f),Math.max(1000,lim-(t-t0)));return performance.now()-t}
@@ -314,6 +324,8 @@ async function makeSession(bytes,label){
   const mkW=()=>ort.InferenceSession.create(bytes,{...opts,executionProviders:['wasm']});
   if(!navigator.gpu||window.__FF_NO_GPU||EPC[label]==='wasm'){const s=await mkW();return{s,ep:'wasm'}}
   let g=null;
+  if(SAFE&&EPC[label]!=='webgpu'){const s=await mkW();return{s,ep:'wasm'}}
+  CJ.set('gpu:'+label);
   try{g=await withTimeout(ort.InferenceSession.create(bytes,{...opts,executionProviders:['webgpu']}),60000)}catch(e){console.warn(label,'webgpu',e);M.gpuErr=(e&&e.message)||String(e)}
   if(!g){EPC[label]='wasm';saveEPC();return{s:await mkW(),ep:'wasm'}}
   if(EPC[label]==='webgpu')return{s:g,ep:'webgpu'};
@@ -322,7 +334,8 @@ async function makeSession(bytes,label){
   let tg=1e9,tw=1e9,w=null;
   try{tg=await timeRun(g,label,15000)}catch(e){console.warn(label,'gpu run',e)}
   /* modello di animazione: pesantissimo per il processore, se la grafica funziona uso direttamente quella */
-  if((label==='lpgen'||label==='lpgen32')&&tg<1e9){(M.bench=M.bench||{})[label]={gpu:Math.round(tg)};EPC[label]='webgpu';saveEPC();return{s:g,ep:'webgpu'}}
+  CJ.set('');
+  if(['lpgen','lpgen32','hs','lpenc'].includes(label)&&tg<1e9){(M.bench=M.bench||{})[label]={gpu:Math.round(tg)};EPC[label]='webgpu';saveEPC();return{s:g,ep:'webgpu'}}
   try{w=await mkW();tw=await timeRun(w,label)}catch(e){console.warn(label,'wasm run',e)}
   (M.bench=M.bench||{})[label]={gpu:Math.round(tg),cpu:Math.round(tw)};
   const useG=tg<=tw*0.9||!w;EPC[label]=useG?'webgpu':'wasm';saveEPC();
@@ -535,7 +548,15 @@ function finishCrop(p,a,occ,td,N,SZ,o,occOut,xf){
       const dl=Math.abs(.3*(p[i]-q[i])+.59*(p[N+i]-q[N+i])+.11*(p[2*N+i]-q[2*N+i])),w=dl>=.08?1:.45+dl/.08*.55;
       for(let c=0;c<3;c++){const j=c*N+i;p[j]=q[j]+(p[j]-q[j])*w}
       const da=Math.abs(al[i]-qa[i]);al[i]=qa[i]+(al[i]-qa[i])*(da>=.25?1:.5+da*2)}}
-  if(T&&o.video){T.p=p;T.a=al}
+  if(T&&o.video){T.p=p.slice();T.a=al}
+  /* 3) realismo: il volto nuovo prende la stessa grana e la stessa nitidezza della scena (niente pelle di plastica) */
+  if(o.real!==false){const S=SZ,L=new Float32Array(N),Lt=new Float32Array(N);for(let i=0;i<N;i++){L[i]=.3*p[i]+.59*p[N+i]+.11*p[2*N+i];Lt[i]=(.3*td[i*4]+.59*td[i*4+1]+.11*td[i*4+2])/255}
+    let hp=0,ht=0,n=0;for(let y=1;y<S-1;y+=2)for(let x=1;x<S-1;x+=2){const i=y*S+x;if(a[i]<.8)continue;
+      const bp=(L[i-1]+L[i+1]+L[i-S]+L[i+S])/4,bt=(Lt[i-1]+Lt[i+1]+Lt[i-S]+Lt[i+S])/4;hp+=Math.abs(L[i]-bp);ht+=Math.abs(Lt[i]-bt);n++}
+    if(n>300){hp/=n;ht/=n;
+      if(ht>hp*1.05){const sg=Math.min(.035,Math.sqrt(ht*ht-hp*hp)*1.6);let seed=(Math.random()*4294967296)>>>0;const rnd=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296};
+        for(let i=0;i<N;i++){if(al[i]<.02)continue;const g=(rnd()+rnd()+rnd()-1.5)*sg*2,c0=(rnd()-.5)*sg*.4;p[i]+=g+c0;p[N+i]+=g;p[2*N+i]+=g-c0}}
+      else if(hp>ht*1.3){const k=Math.min(.7,1-ht/hp);for(let c=0;c<3;c++){const b=p.slice(c*N,(c+1)*N);for(let y=1;y<S-1;y++)for(let x=1;x<S-1;x++){const i=y*S+x;p[c*N+i]=b[i]*(1-k)+k*(b[i]*.4+(b[i-1]+b[i+1]+b[i-S]+b[i+S])*.15)}}}}}
   for(let i=0;i<N;i++){res[i*4]=p[i]*255+.5;res[i*4+1]=p[N+i]*255+.5;res[i*4+2]=p[2*N+i]*255+.5;res[i*4+3]=al[i]*op*255+.5}
   const cc=document.createElement('canvas');cc.width=cc.height=SZ;cc.getContext('2d').putImageData(new ImageData(res,SZ,SZ),0,0);
   if(window.__FF_DBG){window.__FF_DBG.crop=cc.toDataURL('image/png');window.__FF_DBG.amean=al.reduce((x,y)=>x+y,0)/N}
@@ -544,8 +565,13 @@ function finishCrop(p,a,occ,td,N,SZ,o,occOut,xf){
 function drawInv(dst,cv,M2){const IM=invert(M2),x=dst.getContext('2d');
   x.save();x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
   x.setTransform(IM[0][0],IM[1][0],IM[0][1],IM[1][1],IM[0][2],IM[1][2]);x.drawImage(cv,0,0);x.restore()}
-function pasteCrop(dst,crop,face){
-  drawInv(dst,crop.canvas,(crop.xf||(k=>affineLS(k,TPL224)))(face.kps));
+function pasteCrop(dst,crop,face,mv){
+  const Mx=(crop.xf||(k=>affineLS(k,TPL224)))(face.kps);
+  /* mosso: se la testa si muove veloce, il volto nuovo si sfoca nella stessa direzione come nel video vero */
+  if(mv&&!(window.__FFX||{}).noMB){const vx=(Mx[0][0]*mv[0]+Mx[0][1]*mv[1])*.5,vy=(Mx[1][0]*mv[0]+Mx[1][1]*mv[1])*.5,Lm=Math.hypot(vx,vy);
+    if(Lm>1.2){const n=Math.min(9,Math.ceil(Lm)+1),S=crop.canvas.width,t=document.createElement('canvas');t.width=t.height=S;const x=t.getContext('2d');x.globalCompositeOperation='lighter';x.globalAlpha=1/n;
+      for(let k=0;k<n;k++){const f=k/(n-1)-.5;x.drawImage(crop.canvas,f*vx,f*vy)}drawInv(dst,t,Mx);if(crop.enh)drawInv(dst,crop.enh,affineLS(face.kps,TPL256));return}}
+  drawInv(dst,crop.canvas,Mx);
   if(crop.enh)drawInv(dst,crop.enh,affineLS(face.kps,TPL256));
 }
 /* volto nitido: GPEN sul viso già scambiato, incollato con bordi morbidi (80%) */
@@ -558,7 +584,7 @@ async function enhanceCrop(dst,crop,face){
   const cc=document.createElement('canvas');cc.width=cc.height=256;cc.getContext('2d').putImageData(new ImageData(res,256,256),0,0);
   crop.enh=cc;drawInv(dst,cc,M2);
 }
-async function swapFace(src,dst,face,o){const k0=face.kps;face=await refineFace(src,face,o);const c=await makeCrop(src,face,o);pasteCrop(dst,c,face);if(o.enh&&M.enh&&!(c.B>1))await enhanceCrop(dst,c,face);c.face=face;c.face0=k0;return c}
+async function swapFace(src,dst,face,o){const k0=face.kps;face=await refineFace(src,face,o);const c=await makeCrop(src,face,o);pasteCrop(dst,c,face,o.mv);if(o.enh&&M.enh&&!(c.B>1))await enhanceCrop(dst,c,face);c.face=face;c.face0=k0;return c}
 async function prepExtras(o){
   /* offline: se un modello facoltativo non è nel telefono, si prosegue senza quell'opzione */
   for(const [k,name,label] of [['lm',o.lm?'hrf':null,'il modello punti del volto'],['occ',o.occ,o.occ==='occ'?'il modello mani/cibo':'il modello mani/cibo veloce'],['enh',o.enh?'enh':null,'il modello volto nitido']]){
@@ -647,7 +673,8 @@ const GAL=[];let cur=null;
 $('#go').onclick=async()=>{
   if(MODE!=='photo')return runVideoUI();
   const f=FACES.find(q=>q.id===faceSel);const faces=chosen();if(!f||!faces.length)return;
-  const o={boost:1,opacity:+$('#oOp').value,occ:$('#oOcc').value==='no'?null:'occ',enh:$('#oEnh').value!=='no',lm:useLm(),pb:ENGINE==='max'?$('#oPb').value:'no'};
+  CJ.set('foto');await freeModels(['hs','hsarc','enh','occ','occf','hrf']);
+  const o={boost:1,opacity:+$('#oOp').value,occ:$('#oOcc').value==='no'?null:'occ',enh:$('#oEnh').value!=='no',lm:useLm(),pb:ENGINE==='max'?$('#oPb').value:'no',real:$('#oReal').value!=='no'};
   const steps=faces.length;let done=0;const t0=performance.now();
   $('#procSheet').classList.remove('hidden');$('#procBar').style.width='0%';$('#procHint').textContent='';$('#procCancel').classList.add('hidden');
   const upd=t=>{$('#procBar').style.width=(done/steps*100)+'%';$('#procPct').textContent=Math.round(done/steps*100)+'%';$('#procTime').textContent=((performance.now()-t0)/1000).toFixed(1)+' s';if(t)$('#procSub').textContent=t};
@@ -661,6 +688,7 @@ $('#go').onclick=async()=>{
     cur={blob,url:URL.createObjectURL(blob),before:T.url,id:Date.now(),secs:(performance.now()-t0)/1000};GAL.unshift(cur);galSave(cur);
     $('#procSheet').classList.add('hidden');openResult(cur);renderGal();
   }catch(e){console.error(e);$('#procSheet').classList.add('hidden');toast('Errore: '+(e.message||e),6000)}
+  finally{CJ.clear()}
 };
 function openResult(r){
   cur=r;const st=$('#resStage');st.innerHTML='';
@@ -692,6 +720,7 @@ $('#resDel').onclick=async()=>{if(!cur||!confirm('Eliminare questa creazione dal
   $('#resSheet').classList.add('hidden');const v=$('#resStage video');if(v)v.pause();setTimeout(()=>{try{URL.revokeObjectURL(r.url)}catch(e){}},500);cur=null;renderGal();toast('Eliminata')};
 $('#galClear').onclick=async()=>{if(!GAL.length||!confirm('Eliminare tutte le creazioni ('+GAL.length+') dal telefono?'))return;try{await GDB.clear()}catch(e){}GAL.splice(0).forEach(r=>{try{URL.revokeObjectURL(r.url)}catch(e){}});renderGal();toast('Eliminate')};
 galLoad();
+if(CRASHED)setTimeout(()=>toast('L\'app si era chiusa durante: '+({video:'un video',foto:'una foto',anima:'Anima foto'}[CRASHED.st]||'il caricamento di un modello')+'. Ho attivato la modalità sicura: usa meno memoria e niente grafica dove dava problemi.',9000),1500);
 $('#resClose').onclick=()=>{$('#resSheet').classList.add('hidden');const v=$('#resStage video');if(v)v.pause()};
 let DL=null;
 /* app installabile e offline */
@@ -763,7 +792,8 @@ function pickMime(){if(!window.MediaRecorder)return null;for(const m of['video/m
 $('#procCancel').onclick=()=>{CANCEL=true;$('#procSub').textContent='Annullamento…'};
 function pbar(p,txt,eta){$('#procBar').style.width=(p*100).toFixed(1)+'%';$('#procPct').textContent=Math.round(p*100)+'%';if(txt)$('#procSub').textContent=txt;if(eta!=null)$('#procTime').textContent=eta?'mancano circa '+fmtDur(eta):''}
 
-const FrameStore=(W,H,N)=>{const mem=W*H*4*N<=380e6;return{mem,async put(c){return mem?await createImageBitmap(c):await new Promise(r=>c.toBlob(r,'image/jpeg',.93))},async bmp(x){return mem?x:await createImageBitmap(x)},free(x){if(mem&&x&&x.close)x.close()}}};
+const MEMB=SAFE?0:((navigator.deviceMemory||4)>=8?220e6:110e6);
+const FrameStore=(W,H,N)=>{const mem=W*H*4*N<=MEMB;return{mem,async put(c){return mem?await createImageBitmap(c):await new Promise(r=>c.toBlob(r,'image/jpeg',.93))},async bmp(x){return mem?x:await createImageBitmap(x)},free(x){if(mem&&x&&x.close)x.close()}}};
 /* estrazione veloce: il video scorre una volta sola e prendo i fotogrammi al volo */
 async function extractFrames(v,start,dur,fps,W,H,onP){
   const N=Math.max(1,Math.floor(dur*fps)),out=new Array(N).fill(null),c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
@@ -827,7 +857,8 @@ async function swapSequence(N,drawFrame,W,H,o,p0,p1){
   for(let i=0;i<N;i++){
     if(CANCEL)throw new Error('cancel');
     await drawFrame(i,work);let faces;
-    if(single){faces=track[i]?[track[i]]:[];if(!faces.length)o.tstate={}}
+    if(single){faces=track[i]?[track[i]]:[];if(!faces.length)o.tstate={}
+      o.mv=null;if(o.real&&track[i]){const a=track[Math.max(0,i-1)]||track[i],b=track[Math.min(N-1,i+1)]||track[i],c=k=>[(k.kps[0][0]+k.kps[1][0]+k.kps[2][0])/3,(k.kps[0][1]+k.kps[1][1]+k.kps[2][1])/3],ca=c(a),cb=c(b),d=(a===track[i]||b===track[i])?1:2;o.mv=[(cb[0]-ca[0])/d,(cb[1]-ca[1])/d]}}
     else{const t2=performance.now();faces=await detect(work,0.5,dS);tm.det+=performance.now()-t2;faces=smooth(prev,faces);
       if(faces.length){prev=faces;hold=0;found++}else if(prev&&hold<3){faces=prev;hold++}else{prev=null;o.tstate={}}}
     ox.drawImage(work,0,0);
@@ -855,8 +886,9 @@ async function encodeGif(blobs,W,H,delays,onP){
 }
 
 async function runVideoUI(){
+  CJ.set('video');await freeModels(['hs','hsarc','enh','occ','occf','hrf']);
   $('#procCancel').classList.remove('hidden');
-  const f=FACES.find(q=>q.id===faceSel);if(!f||!V.url)return;
+  const f=FACES.find(q=>q.id===faceSel);if(!f||!V.url){CJ.clear();return}
   const isGif=V.kind==='gif';
   let prime=null;
   if(!isGif){prime=document.createElement('video');prime.src=V.url;prime.playsInline=true;prime.preload='auto';hold(prime);
@@ -866,7 +898,7 @@ async function runVideoUI(){
   CANCEL=false;const t0=performance.now();
   $('#procSheet').classList.remove('hidden');$('#procStage').classList.remove('hidden');pbar(0,'Preparo',0);$('#procHint').textContent='Tieni lo schermo acceso e non uscire dall\'app.';
   try{
-    const o={boost:1,opacity:+$('#oOp').value,who:$('#vWho').value,every:+$('#vEvery').value,label:$('#oLabel').checked,fps:+$('#vFps').value,occ:$('#oOcc').value==='no'?null:($('#oOcc').value==='precise'||MODE==='gif')?'occ':'occf',enh:$('#oEnh').value==='all'||($('#oEnh').value==='photo'&&MODE==='gif'),lm:useLm(),pb:'no'};
+    const o={boost:1,opacity:+$('#oOp').value,who:$('#vWho').value,every:+$('#vEvery').value,label:$('#oLabel').checked,fps:+$('#vFps').value,occ:$('#oOcc').value==='no'?null:($('#oOcc').value==='precise'||MODE==='gif')?'occ':'occf',enh:$('#oEnh').value==='all'||($('#oEnh').value==='photo'&&MODE==='gif'),lm:useLm(),pb:'no',real:$('#oReal').value!=='no'};
     pbar(0,'Preparo la tua identità',0);await ensureEngine(f);await prepExtras(o);
     const sc=Math.min(1,+$('#vRes').value/Math.min(V.w,V.h)),W=even(V.w*sc),H=even(V.h*sc);
     if(isGif){
@@ -891,7 +923,7 @@ async function runVideoUI(){
     }
     GAL.unshift(cur);galSave(cur);$('#procSheet').classList.add('hidden');openResult(cur);renderGal();
   }catch(e){$('#procSheet').classList.add('hidden');if(e.message==='cancel')toast('Annullato');else{console.error(e);toast('Errore: '+(e.message||e),6000)}try{prime&&prime._ac&&prime._ac.close()}catch(_){}}
-  finally{$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}setTimeout(()=>document.querySelectorAll('body>video').forEach(x=>{try{x.pause();x.removeAttribute('src');x.load()}catch(e){}x.remove()}),300)}
+  finally{CJ.clear();$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}setTimeout(()=>document.querySelectorAll('body>video').forEach(x=>{try{x.pause();x.removeAttribute('src');x.load()}catch(e){}x.remove()}),300)}
 }
 async function encodeVideo(frames,info,prime,onP){
   if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)throw new Error('Questo telefono non può creare video da qui');
@@ -1060,7 +1092,7 @@ async function setAnimImage(img,url){
     $('#aInfo').textContent=f.length?'🙂 Volto trovato: prenderà vita'+(f.length>1?' (animo il più grande)':''):'Nessun volto trovato: si muoverà solo la camera 3D'}catch(e){console.warn(e)}
   animValidate()}
 async function runAnim(){
-  const o=animOpts();if(!A.img)return;CANCEL=false;const t0=performance.now();
+  const o=animOpts();if(!A.img)return;CANCEL=false;const t0=performance.now();CJ.set('anima');await freeModels(['hrf','lpenc','lpgen','lpgen32','dep']);
   let wl=null;try{wl=await Promise.race([navigator.wakeLock?.request('screen'),sleep(1500).then(()=>null)])}catch(e){}
   $('#procSheet').classList.remove('hidden');$('#procStage').classList.remove('hidden');$('#procCancel').classList.remove('hidden');pbar(0,'Preparo',0);$('#procHint').textContent='Tieni lo schermo acceso e non uscire dall\'app.';
   try{
@@ -1104,7 +1136,7 @@ async function runAnim(){
     cur={type:isGif?'gif':'video',anim:1,timing:P?`Volto: ${Math.round(M.lpMs)} ms per fotogramma`:'',blob,url:URL.createObjectURL(blob),thumb:th.toDataURL('image/jpeg',.8),ext:isGif?'gif':(/mp4/.test(blob.type)?'mp4':'webm'),id:Date.now(),secs:(performance.now()-t0)/1000};
     GAL.unshift(cur);galSave(cur);$('#procSheet').classList.add('hidden');openResult(cur);renderGal();
   }catch(e){$('#procSheet').classList.add('hidden');if(e.message==='cancel')toast('Annullato');else{console.error(e);toast('Errore: '+(e.message||e),7000)}}
-  finally{$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}}
+  finally{CJ.clear();$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}}
 }
 $$('#appSeg button').forEach(b=>b.onclick=()=>{APP=b.dataset.app;$$('#appSeg button').forEach(x=>x.classList.toggle('on',x===b));$('#swapBox').classList.toggle('hidden',APP!=='swap');$('#animBox').classList.toggle('hidden',APP!=='anim');animValidate()});
 $('#aDrop').onclick=()=>needAI()&&$('#fAnim').click();
