@@ -160,6 +160,8 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
   <div class="card">
     <h3 style="margin-bottom:6px"><span class="n">3</span>Qualità</h3>
         <div class="row"><label>Mani e cibo davanti al viso<small>Lascia visibili mani, panino, bicchiere… sopra la bocca</small></label><select id="oOcc"><option value="auto" selected>Automatica</option><option value="precise">Sempre precisa</option><option value="no">No</option></select></div>
+    <div class="row"><label>Punti del volto<small>Precisi: 68 punti (HRFFA), volto più fermo nei video · Automatico: precisi solo in Qualità massima</small></label><select id="oLm"><option value="auto" selected>Automatico</option><option value="hi">Precisi</option><option value="fast">Veloci</option></select></div>
+    <div class="row" id="pbRow"><label>Dettaglio cinema 512 (foto)<small>Solo Qualità massima: sui volti grandi lavora a 512 px (4× più lento)</small></label><select id="oPb"><option value="auto" selected>Automatico</option><option value="on">Sempre</option><option value="no">No</option></select></div>
     <div class="row"><label>Volto più nitido<small>Ricostruisce i dettagli del viso (GPEN)</small></label><select id="oEnh"><option value="photo" selected>Foto e GIF</option><option value="all">Anche nei video</option><option value="no">No</option></select></div>
     <div class="row"><label>Intensità scambio</label><input type="range" id="oOp" min="0.3" max="1" step="0.05" value="1"><output id="oOpO">100</output></div>
     <div class="row"><label>Etichetta “Creato con IA”</label><span class="sw"><input type="checkbox" id="oLabel" checked><span></span></span></div>
@@ -275,7 +277,7 @@ async function ensureExtra(name,label){
   M[name]=await loadPacked(name,n=>{got+=n;$('#procSub').textContent=`Scarico ${label}: ${Math.round(got/total*100)}%`;$('#busyTxt').textContent=`Scarico ${label}: ${Math.round(got/total*100)}%`},label);
   return M[name]}
 /* sceglie da solo il motore più veloce per ogni modello: grafica (WebGPU) o processore (WASM, più nuclei) */
-const SHAPES={det:{_det:[1,3,640,640]},arc:{src:[1,3,224,224]},pred:{emb_in:[1,512],feat_in:[1,512,7,7]},swap:{img:[1,3,224,224]},occ:{img:[1,3,224,224]},occf:{img:[1,3,224,224]},enh:{img:[1,3,256,256]},hs:{source:[1,512],target:[1,3,256,256]},hsarc:{input:[1,3,112,112]}};
+const SHAPES={det:{_det:[1,3,640,640]},arc:{src:[1,3,224,224]},pred:{emb_in:[1,512],feat_in:[1,512,7,7]},swap:{img:[1,3,224,224]},occ:{img:[1,3,224,224]},occf:{img:[1,3,224,224]},enh:{img:[1,3,256,256]},hs:{source:[1,512],target:[1,3,256,256]},hsarc:{input:[1,3,112,112]},hrf:{input:[1,3,256,256]}};
 const EPC=(()=>{try{return JSON.parse(localStorage.getItem('ff_epc')||'{}')}catch(e){return{}}})();
 function feedsFor(s,label){const sh=SHAPES[label]||{},f={};for(const n of s.inputNames){const d=sh[n]||sh._det||[1,3,224,224];f[n]=new ort.Tensor('float32',new Float32Array(d.reduce((a,b)=>a*b,1)).fill(.5),d)}return f}
 const withTimeout=(pr,ms)=>Promise.race([pr,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))]);
@@ -436,25 +438,49 @@ async function ensureSwap(f){
   $('#stDot').className='dot '+(M.ep==='webgpu'?'ok':'err');$('#stTxt').textContent=M.ep==='webgpu'?'Turbo · GPU':'Turbo · CPU';gfxInfo();
 }
 const TPL256=TPL224.map(([x,y])=>[x+16,y+16]);
-let BOX256=null;
-function box256(){if(BOX256)return BOX256;const S=256,ba=19,sg=9.5,m=new Float32Array(S*S);
+/* punti del volto precisi: HRFFA (FaceFusion 3.9) trova 68 punti, da cui ricavo i 5 per l'allineamento */
+async function refineKps(c,f){
+  const b=f.box,bw=b[2]-b[0],bh=b[3]-b[1],sc=256/(Math.max(bw,bh)*1.7),tx=(256-(b[0]+b[2])*sc)*.5,ty=(256-(b[1]+b[3])*sc)*.5;
+  const r=(await M.hrf.run({input:toTensor(warp(c,[[sc,0,tx],[0,sc,ty]],256),127.5,1/127.5,256)})).lm.data;
+  const P=i=>[(r[i*2]*256-tx)/sc,(r[i*2+1]*256-ty)/sc];
+  const avg=(a,z)=>{let x=0,y=0;for(let i=a;i<z;i++){const q=P(i);x+=q[0];y+=q[1]}return[x/(z-a),y/(z-a)]};
+  const k=[avg(36,42),avg(42,48),P(30),P(48),P(54)];
+  /* controllo: se i punti nuovi sono lontani da quelli del rilevatore (volto di profilo, coperto…) tengo i vecchi */
+  let d=0;for(let i=0;i<5;i++)d+=Math.hypot(k[i][0]-f.kps[i][0],k[i][1]-f.kps[i][1]);
+  return d/5>0.18*Math.max(bw,bh)||k.some(q=>!isFinite(q[0])||!isFinite(q[1]))?f.kps:k}
+async function refineFace(c,f,o){if(!o.lm||!M.hrf||f.ref)return f;const ts=performance.now();const k=await refineKps(c,f);M.lmMs=performance.now()-ts;return{...f,kps:k,ref:1}}
+const BOXN={};
+function box256(){return boxN(256,19,9.5)}
+function boxN(S,ba,sg){const key=S;if(BOXN[key])return BOXN[key];const m=new Float32Array(S*S);
   for(let y=0;y<S;y++)for(let x=0;x<S;x++)m[y*S+x]=(x>=ba&&x<S-ba&&y>=ba&&y<S-ba)?1:0;
   const R=Math.ceil(sg*3),k=[];let ks=0;for(let i=-R;i<=R;i++){const v=Math.exp(-i*i/(2*sg*sg));k.push(v);ks+=v}for(let i=0;i<k.length;i++)k[i]/=ks;
   const t=new Float32Array(S*S);
   for(let y=0;y<S;y++)for(let x=0;x<S;x++){let a=0;for(let i=-R;i<=R;i++){const xx=Math.min(S-1,Math.max(0,x+i));a+=m[y*S+xx]*k[i+R]}t[y*S+x]=a}
   for(let y=0;y<S;y++)for(let x=0;x<S;x++){let a=0;for(let i=-R;i<=R;i++){const yy=Math.min(S-1,Math.max(0,y+i));a+=t[yy*S+x]*k[i+R]}m[y*S+x]=a}
-  return BOX256=m}
+  return BOXN[key]=m}
 async function makeCrop(src,face,o){return ENGINE==='max'&&M.hs&&M.hsE?makeCropMax(src,face,o):makeCropTurbo(src,face,o)}
+/* "dettaglio cinema": il ritaglio 512 viene diviso in 4 immagini 256 a pixel alterni, scambiate e riunite (pixel boost di FaceFusion) */
+function pbScale(face){const m=similarity(face.kps,TPL256);return Math.hypot(m[0][0],m[1][0])}
+const cl01=v=>v<0?0:v>1?1:v;
 async function makeCropMax(src,face,o){
-  const S=256,N=S*S,Mx=similarity(face.kps,TPL256),im=warp(src,Mx,S);
-  const ts=performance.now();
-  const r=await M.hs.run({source:new ort.Tensor('float32',M.hsE,[1,512]),target:toTensor(im,127.5,1/127.5,S)});
-  let occ=null;if(o.occ&&M[o.occ]){const c=new ImageData(224,224),d=c.data,sd=im.data;for(let y=0;y<224;y++)d.set(sd.subarray(((y+16)*S+16)*4,((y+16)*S+240)*4),y*224*4);occ=(await M[o.occ].run({img:toTensor(c,0,1/255,224)})).occ.data}
+  const B=(o.pb==='on'||(o.pb==='auto'&&pbScale(face)<0.8))?2:1,S=256*B,N=S*S,TP=TPL256.map(([x,y])=>[x*B,y*B]),Mx=similarity(face.kps,TP),im=warp(src,Mx,S);
+  const ts=performance.now(),E=new ort.Tensor('float32',M.hsE,[1,512]),p=new Float32Array(3*N),mk=new Float32Array(N);let im256=im;
+  if(B===1){const r=await M.hs.run({source:E,target:toTensor(im,127.5,1/127.5,S)}),ro=r.output.data,rm=r.mask.data;for(let i=0;i<3*N;i++)p[i]=cl01(ro[i]*.5+.5);for(let i=0;i<N;i++)mk[i]=rm[i]}
+  else{const d=im.data,n=65536;
+    for(let di=0;di<2;di++)for(let dj=0;dj<2;dj++){const sub=new ImageData(256,256),sd=sub.data;
+      for(let y=0;y<256;y++)for(let x=0;x<256;x++){const q=((y*2+di)*S+(x*2+dj))*4,t=(y*256+x)*4;sd[t]=d[q];sd[t+1]=d[q+1];sd[t+2]=d[q+2];sd[t+3]=255}
+      if(o.onSub)o.onSub(di*2+dj);await frame();
+      const r=await M.hs.run({source:E,target:toTensor(sub,127.5,1/127.5,256)}),ro=r.output.data,rm=r.mask.data;
+      for(let y=0;y<256;y++)for(let x=0;x<256;x++){const j=y*256+x,i=(y*2+di)*S+(x*2+dj);p[i]=cl01(ro[j]*.5+.5);p[N+i]=cl01(ro[n+j]*.5+.5);p[2*N+i]=cl01(ro[2*n+j]*.5+.5);mk[i]=rm[j]}}
+    im256=warp(src,similarity(face.kps,TPL256),256)}
+  let occ=null;if(o.occ&&M[o.occ]){const c=new ImageData(224,224),d=c.data,sd=im256.data;for(let y=0;y<224;y++)d.set(sd.subarray(((y+16)*256+16)*4,((y+16)*256+240)*4),y*224*4);occ=(await M[o.occ].run({img:toTensor(c,0,1/255,224)})).occ.data}
   M.lastSwapMs=performance.now()-ts;
-  const p=new Float32Array(3*N),ro=r.output.data,mk=r.mask.data,bx=box256(),a=new Float32Array(N);
-  for(let i=0;i<3*N;i++)p[i]=Math.min(1,Math.max(0,ro[i]*.5+.5));
-  for(let y=0;y<S;y++)for(let x=0;x<S;x++){const i=y*S+x;let v=Math.min(bx[i],Math.max(0,Math.min(1,mk[i])));if(occ)v*=(x>=16&&x<240&&y>=16&&y<240)?occ[(y-16)*224+(x-16)]:1;a[i]=v}
-  return finishCrop(p,a,null,im.data,N,S,{...o,color:false},occ,k=>similarity(k,TPL256));
+  const bx=B===1?box256():boxN(512,38,19),a=new Float32Array(N);
+  /* maschera di occlusione (calcolata a 256) letta in modo morbido anche a 512 */
+  const occAt=(x,y)=>{const u=Math.min(223,Math.max(0,(x+.5)/B-.5-16)),v=Math.min(223,Math.max(0,(y+.5)/B-.5-16)),x0=u|0,y0=v|0,x1=Math.min(223,x0+1),y1=Math.min(223,y0+1),fx=u-x0,fy=v-y0;
+    return (occ[y0*224+x0]*(1-fx)+occ[y0*224+x1]*fx)*(1-fy)+(occ[y1*224+x0]*(1-fx)+occ[y1*224+x1]*fx)*fy};
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++){const i=y*S+x;let v=Math.min(bx[i],cl01(mk[i]));if(occ&&v>0){const xs=x/B,ys=y/B;v*=(xs>=16&&xs<240&&ys>=16&&ys<240)?occAt(x,y):1}a[i]=v}
+  const c=finishCrop(p,a,null,im.data,N,S,{...o,color:false},occ,k=>similarity(k,TP));c.B=B;return c;
 }
 async function makeCropTurbo(src,face,o){
   const Mx=affineLS(face.kps,TPL224),im=warp(src,Mx,224),N=224*224,tin=toTensor(im,0,1/255,224);
@@ -501,10 +527,10 @@ async function enhanceCrop(dst,crop,face){
   const cc=document.createElement('canvas');cc.width=cc.height=256;cc.getContext('2d').putImageData(new ImageData(res,256,256),0,0);
   crop.enh=cc;drawInv(dst,cc,M2);
 }
-async function swapFace(src,dst,face,o){const c=await makeCrop(src,face,o);pasteCrop(dst,c,face);if(o.enh&&M.enh)await enhanceCrop(dst,c,face);return c}
+async function swapFace(src,dst,face,o){const k0=face.kps;face=await refineFace(src,face,o);const c=await makeCrop(src,face,o);pasteCrop(dst,c,face);if(o.enh&&M.enh&&!(c.B>1))await enhanceCrop(dst,c,face);c.face=face;c.face0=k0;return c}
 async function prepExtras(o){
   /* offline: se un modello facoltativo non è nel telefono, si prosegue senza quell'opzione */
-  for(const [k,name,label] of [['occ',o.occ,o.occ==='occ'?'il modello mani/cibo':'il modello mani/cibo veloce'],['enh',o.enh?'enh':null,'il modello volto nitido']]){
+  for(const [k,name,label] of [['lm',o.lm?'hrf':null,'il modello punti del volto'],['occ',o.occ,o.occ==='occ'?'il modello mani/cibo':'il modello mani/cibo veloce'],['enh',o.enh?'enh':null,'il modello volto nitido']]){
     if(!name)continue;
     try{await ensureExtra(name,label)}catch(e){console.warn(name,e);o[k]=null;toast('Senza internet: '+label+' non è ancora nel telefono, procedo senza',5000)}
   }
@@ -514,7 +540,7 @@ async function prefetchExtras(){
   if(!navigator.onLine)return;const c=await openCache();if(!c)return;
   for(const [k,f] of Object.entries(MAN)){if(!f.opt||(f.big&&ENGINE!=='max'))continue;
     for(const p of f.parts){try{if(await c.match('m/'+p))continue;const r=await fetch('m/'+p,{cache:'no-store'});if(r.ok)await c.put('m/'+p,new Response(await r.arrayBuffer()))}catch(e){console.warn('prefetch',p,e)}}}
-  for(const j of ['occq','occfq','enhq'].concat(ENGINE==='max'?['hsq','hsarcq']:[]))try{await getJSON('m/'+j+'.json')}catch(e){}
+  for(const j of ['hrfq','occq','occfq','enhq'].concat(ENGINE==='max'?['hsq','hsarcq']:[]))try{await getJSON('m/'+j+'.json')}catch(e){}
   M.extrasReady=true;
 }
 function label(c){const x=c.getContext('2d'),s=Math.max(11,Math.round(Math.min(c.width,c.height)*.028));x.save();x.font=`600 ${s}px system-ui,sans-serif`;x.textAlign='right';x.textBaseline='bottom';x.shadowColor='rgba(0,0,0,.7)';x.shadowBlur=s*.4;x.fillStyle='rgba(255,255,255,.88)';x.fillText('Creato con IA · FaceFlip',c.width-s*.8,c.height-s*.6);x.restore()}
@@ -590,7 +616,7 @@ const GAL=[];let cur=null;
 $('#go').onclick=async()=>{
   if(MODE!=='photo')return runVideoUI();
   const f=FACES.find(q=>q.id===faceSel);const faces=chosen();if(!f||!faces.length)return;
-  const o={boost:1,opacity:+$('#oOp').value,occ:$('#oOcc').value==='no'?null:'occ',enh:$('#oEnh').value!=='no'};
+  const o={boost:1,opacity:+$('#oOp').value,occ:$('#oOcc').value==='no'?null:'occ',enh:$('#oEnh').value!=='no',lm:useLm(),pb:ENGINE==='max'?$('#oPb').value:'no'};
   const steps=faces.length;let done=0;const t0=performance.now();
   $('#procSheet').classList.remove('hidden');$('#procBar').style.width='0%';$('#procHint').textContent='';$('#procCancel').classList.add('hidden');
   const upd=t=>{$('#procBar').style.width=(done/steps*100)+'%';$('#procPct').textContent=Math.round(done/steps*100)+'%';$('#procTime').textContent=((performance.now()-t0)/1000).toFixed(1)+' s';if(t)$('#procSub').textContent=t};
@@ -598,7 +624,7 @@ $('#go').onclick=async()=>{
     upd('Preparo la tua identità');await frame();
     await ensureEngine(f);await prepExtras(o);
     const out=document.createElement('canvas');out.width=T.canvas.width;out.height=T.canvas.height;out.getContext('2d').drawImage(T.canvas,0,0);
-    for(let i=0;i<faces.length;i++){upd(`Scambio volto ${i+1} di ${faces.length}`);await frame();await swapFace(T.canvas,out,faces[i],o);done++;upd()}
+    for(let i=0;i<faces.length;i++){upd(`Scambio volto ${i+1} di ${faces.length}`);o.onSub=k=>upd(`Volto ${i+1} di ${faces.length} · dettaglio cinema ${k+1} di 4`);await frame();await swapFace(T.canvas,out,faces[i],o);done++;upd()}
     if($('#oLabel').checked)label(out);
     const blob=await new Promise(r=>out.toBlob(r,'image/jpeg',.93));
     cur={blob,url:URL.createObjectURL(blob),before:T.url,id:Date.now(),secs:(performance.now()-t0)/1000};GAL.unshift(cur);
@@ -622,8 +648,10 @@ let DL=null;
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(e=>console.warn('sw',e));
   if(!self.crossOriginIsolated&&!sessionStorage.getItem('ffcoi'))navigator.serviceWorker.ready.then(()=>{sessionStorage.setItem('ffcoi','1');location.reload()})}
 $('#oEngine').value=ENGINE;
+const useLm=()=>$('#oLm').value==='hi'||($('#oLm').value==='auto'&&ENGINE==='max');
+const pbVis=()=>{$('#pbRow').style.display=ENGINE==='max'?'':'none'};pbVis();
 if(ENGINE==='max')$('#engSub').textContent='HyperSwap 256 · volti molto più veri · la prima volta scarica 245 MB';
-$('#oEngine').onchange=()=>{ENGINE=$('#oEngine').value;try{localStorage.setItem('ff_engine',ENGINE)}catch(e){}
+$('#oEngine').onchange=()=>{ENGINE=$('#oEngine').value;try{localStorage.setItem('ff_engine',ENGINE)}catch(e){}pbVis();
   $('#engSub').textContent=ENGINE==='max'?'HyperSwap 256 · volti molto più veri · la prima volta scarica 245 MB':'MobileFaceSwap · velocissimo';
   if(ENGINE==='max'&&M.ready&&navigator.onLine){toast('Scarico i modelli qualità massima (245 MB) in sottofondo…',5000);prefetchExtras().then(()=>toast('Qualità massima pronta anche offline ✓',4000))}
   try{updV()}catch(e){}};
@@ -738,10 +766,11 @@ async function swapSequence(N,drawFrame,W,H,o,p0,p1){
     const K=new Array(N).fill(null),B=new Array(N).fill(null);
     for(let i=0;i<N;i++){if(CANCEL)throw new Error('cancel');await drawFrame(i,work,true);
       const t2=performance.now();let f=(prev&&!hold&&i%30)?await detectROI(work,prev):[];if(!f.length)f=await detect(work,0.5,dS);tm.det+=performance.now()-t2;
+      if(f.length&&o.lm&&M.hrf){const t3=performance.now();f[0]=await refineFace(work,f[0],o);tm.det+=performance.now()-t3}
       if(f.length){prev=f.slice(0,1);hold=0;K[i]=f[0].kps;B[i]=f[0];found++}else{hold++;if(hold>3)prev=null}
       if(i%3===0)pbar(p0+(pd-p0)*(i+1)/N,`Seguo il volto: fotogramma ${i+1} di ${N}`,0)}
     for(let i=0;i<N;i++)if(!K[i]){for(let d=1;d<=3;d++){const j=[i-d,i+d].find(j=>j>=0&&j<N&&K[j]&&B[j]&&!B[j].fill);if(j!==undefined){K[i]=K[j];B[i]={...B[j],fill:1};break}}}
-    const S=X.noSmooth?K:smoothTrack(K,X.h||3);track=S.map((k,i)=>k?{...B[i],kps:k}:null);prev=null;hold=0;
+    const S=X.noSmooth?K:smoothTrack(K,X.h||3);if(window.__FF_CAP)window.__FF_CAP.track={K,S};track=S.map((k,i)=>k?{...B[i],kps:k}:null);prev=null;hold=0;
   }
   for(let i=0;i<N;i++){
     if(CANCEL)throw new Error('cancel');
@@ -751,7 +780,7 @@ async function swapSequence(N,drawFrame,W,H,o,p0,p1){
       if(faces.length){prev=faces;hold=0;found++}else if(prev&&hold<3){faces=prev;hold++}else{prev=null;o.tstate={}}}
     ox.drawImage(work,0,0);
     if(faces.length&&(i-lastAI>=o.every||!crops||crops.length!==faces.length)){const ts=performance.now();crops=[];for(let k=0;k<faces.length;k++){o.slot=k;crops.push(await swapFace(work,outc,faces[k],o))}lastAI=i;const d=performance.now()-ts;tm.ai+=d;tm.nai++}
-    else if(faces.length)faces.forEach((fc,k)=>pasteCrop(outc,crops[k],fc));
+    else if(faces.length)faces.forEach((fc,k)=>pasteCrop(outc,crops[k],fc.ref||!crops[k].face?fc:{...fc,kps:fc.kps.map((q,j)=>[q[0]+crops[k].face.kps[j][0]-crops[k].face0[j][0],q[1]+crops[k].face.kps[j][1]-crops[k].face0[j][1]])}));
     if(window.__FF_CAP)window.__FF_CAP.push(outc.toDataURL('image/jpeg',.97));
     if(o.label)label(outc);
     res.push(await FS.put(outc));
@@ -785,7 +814,7 @@ async function runVideoUI(){
   CANCEL=false;const t0=performance.now();
   $('#procSheet').classList.remove('hidden');$('#procStage').classList.remove('hidden');pbar(0,'Preparo',0);$('#procHint').textContent='Tieni lo schermo acceso e non uscire dall\'app.';
   try{
-    const o={boost:1,opacity:+$('#oOp').value,who:$('#vWho').value,every:+$('#vEvery').value,label:$('#oLabel').checked,fps:+$('#vFps').value,occ:$('#oOcc').value==='no'?null:($('#oOcc').value==='precise'||MODE==='gif')?'occ':'occf',enh:$('#oEnh').value==='all'||($('#oEnh').value==='photo'&&MODE==='gif')};
+    const o={boost:1,opacity:+$('#oOp').value,who:$('#vWho').value,every:+$('#vEvery').value,label:$('#oLabel').checked,fps:+$('#vFps').value,occ:$('#oOcc').value==='no'?null:($('#oOcc').value==='precise'||MODE==='gif')?'occ':'occf',enh:$('#oEnh').value==='all'||($('#oEnh').value==='photo'&&MODE==='gif'),lm:useLm(),pb:'no'};
     pbar(0,'Preparo la tua identità',0);await ensureEngine(f);await prepExtras(o);
     const sc=Math.min(1,+$('#vRes').value/Math.min(V.w,V.h)),W=even(V.w*sc),H=even(V.h*sc);
     if(isGif){
@@ -857,7 +886,7 @@ gfxInfo();
 /* ================= start ================= */
 refreshFaces();
 (async()=>{if(await isCached()){$('#setupHint').textContent='Modelli già nel telefono: avvio…';loadAll()}})();
-window.__FF={M,T,detect,ensureSwap,swapFace,affineLS,FACES:()=>FACES,ensureHSModels:async()=>{await ensureExtra('hsarc','x');await ensureExtra('hs','x')},get ortT(){return ort.Tensor}};
+window.__FF={M,T,detect,refineKps,ensureExtra,ensureSwap,swapFace,affineLS,FACES:()=>FACES,ensureHSModels:async()=>{await ensureExtra('hsarc','x');await ensureExtra('hs','x')},get ortT(){return ort.Tensor}};
 </script>
 </body>
 </html>

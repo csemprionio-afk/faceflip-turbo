@@ -1,11 +1,11 @@
 /* FaceFlip Turbo: funziona offline. App salvata nel telefono, aggiornata in sottofondo quando c'è internet. */
-const SHELL='ff-shell-v6';
+const SHELL='ff-shell-v7';
 /* aggiunge le intestazioni che sbloccano i 4 nuclei del processore (GitHub Pages non le manda) */
 function coi(res){if(!res||res.status===0||res.type==='opaque')return res;const h=new Headers(res.headers);
   h.set('Cross-Origin-Opener-Policy','same-origin');h.set('Cross-Origin-Embedder-Policy','require-corp');h.set('Cross-Origin-Resource-Policy','same-origin');
   return new Response(res.body,{status:res.status,statusText:res.statusText,headers:h})}
 const FILES=['./','index.html','ort.mjs','gifenc.mjs','manifest.webmanifest','icon-192.png','icon-512.png',
- 'm/manifest.json','m/turbo.json','m/arcq.json','m/predq.json','m/occq.json','m/occfq.json','m/enhq.json','m/hsq.json','m/hsarcq.json'];
+ 'm/manifest.json','m/turbo.json','m/arcq.json','m/predq.json','m/occq.json','m/occfq.json','m/enhq.json','m/hsq.json','m/hsarcq.json','m/hrfq.json'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(SHELL).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('ff-shell-')&&k!==SHELL).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{
