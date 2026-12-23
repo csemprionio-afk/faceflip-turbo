@@ -305,7 +305,7 @@ async function loadAll(){
     $('#ldBar').style.width='100%';
     $('#setup').style.display='none';
     $('#stDot').className='dot '+(M.ep==='webgpu'?'ok':'err');$('#stTxt').textContent=M.ep==='webgpu'?'Turbo · GPU':'Turbo · CPU'+(ort.env.wasm.numThreads>1?' ×'+ort.env.wasm.numThreads:'');gfxInfo();if(M.ep!=='webgpu'&&M.gpuErr)console.warn('GPU non usata:',M.gpuErr);
-    validate();refreshFaces();
+    validate();refreshFaces();setTimeout(()=>prefetchExtras().then(()=>{if(M.extrasReady)toast('Tutto pronto anche per l\'uso offline ✓',4000)}),500);
   }catch(e){
     console.error(e);$('#ldTxt').textContent='Errore durante: '+STEP;
     const d=$('#diag');d.classList.remove('hidden');d.textContent=`Passo: ${STEP}\nErrore: ${(e&&(e.message||e.name))||e}\nGrafica WebGPU: ${navigator.gpu?'sì':'no'} · RAM: ${navigator.deviceMemory||'?'} GB\nBrowser: ${navigator.userAgent.replace(/.*(Chrome\/[\d.]+).*/,'$1')}${/; wv\)/.test(navigator.userAgent)?' (app)':''}\n\nTieni premuto per copiare e incollalo in chat.`;$('#ldBtn').disabled=false;$('#ldBtn').textContent='Riprova';
@@ -441,8 +441,19 @@ async function enhanceCrop(dst,crop,face){
 }
 async function swapFace(src,dst,face,o){const c=await makeCrop(src,face,o);pasteCrop(dst,c,face);if(o.enh&&M.enh)await enhanceCrop(dst,c,face);return c}
 async function prepExtras(o){
-  if(o.occ)await ensureExtra(o.occ,o.occ==='occ'?'il modello mani/cibo':'il modello mani/cibo veloce');
-  if(o.enh)await ensureExtra('enh','il modello volto nitido');
+  /* offline: se un modello facoltativo non è nel telefono, si prosegue senza quell'opzione */
+  for(const [k,name,label] of [['occ',o.occ,o.occ==='occ'?'il modello mani/cibo':'il modello mani/cibo veloce'],['enh',o.enh?'enh':null,'il modello volto nitido']]){
+    if(!name)continue;
+    try{await ensureExtra(name,label)}catch(e){console.warn(name,e);o[k]=null;toast('Senza internet: '+label+' non è ancora nel telefono, procedo senza',5000)}
+  }
+}
+/* appena c'è internet scarica anche i modelli facoltativi, così poi funziona tutto offline */
+async function prefetchExtras(){
+  if(!navigator.onLine)return;const c=await openCache();if(!c)return;
+  for(const [k,f] of Object.entries(MAN)){if(!f.opt)continue;
+    for(const p of f.parts){try{if(await c.match('m/'+p))continue;const r=await fetch('m/'+p,{cache:'no-store'});if(r.ok)await c.put('m/'+p,new Response(await r.arrayBuffer()))}catch(e){console.warn('prefetch',p,e)}}}
+  for(const j of ['occq','occfq','enhq'])try{await getJSON('m/'+j+'.json')}catch(e){}
+  M.extrasReady=true;
 }
 function label(c){const x=c.getContext('2d'),s=Math.max(11,Math.round(Math.min(c.width,c.height)*.028));x.save();x.font=`600 ${s}px system-ui,sans-serif`;x.textAlign='right';x.textBaseline='bottom';x.shadowColor='rgba(0,0,0,.7)';x.shadowBlur=s*.4;x.fillStyle='rgba(255,255,255,.88)';x.fillText('Creato con IA · FaceFlip',c.width-s*.8,c.height-s*.6);x.restore()}
 
