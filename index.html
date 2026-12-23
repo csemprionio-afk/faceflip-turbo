@@ -146,7 +146,7 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
         <div class="row" data-vonly><label>Durata<small id="vLenTxt">5 s</small></label><input type="range" id="vLen" min="1" max="15" step="0.5" value="5"></div>
         <div class="row" data-vonly><label>Fotogrammi al secondo<small>Meno = più veloce da creare</small></label><select id="vFps"><option value="12">12</option><option value="15" selected>15</option><option value="24">24</option><option value="30">30</option></select></div>
         <div class="row"><label>Risoluzione</label><select id="vRes"><option value="320">320p velocissima</option><option value="480">480p veloce</option><option value="720" selected>720p</option><option value="1080">1080p lenta</option></select></div>
-        <div class="row"><label>Velocità<small>Massima = IA ogni 3 fotogrammi, il volto segue comunque la testa</small></label><select id="vEvery"><option value="1" selected>Qualità piena (espressioni esatte)</option><option value="2">Veloce ×2</option><option value="3">Massima ×3</option></select></div>
+        <div class="row"><label>Velocità<small>Massima = IA ogni 3 fotogrammi, il volto segue comunque la testa</small></label><select id="vEvery"><option value="1" selected>Qualità piena (espressioni esatte)</option><option value="2">Veloce ×2 (fluido)</option><option value="3">Massima ×3 (fluido)</option></select></div>
         <div class="row"><label>Quali volti<small>Il più grande in ogni fotogramma, oppure tutti</small></label><select id="vWho"><option value="largest">Il più grande</option><option value="all">Tutti</option></select></div>
         <div class="hint" id="vEst" style="margin:10px 0 0"></div>
       </div>
@@ -502,6 +502,8 @@ function boxN(S,ba,sg){const key=S;if(BOXN[key])return BOXN[key];const m=new Flo
   for(let y=0;y<S;y++)for(let x=0;x<S;x++){let a=0;for(let i=-R;i<=R;i++){const xx=Math.min(S-1,Math.max(0,x+i));a+=m[y*S+xx]*k[i+R]}t[y*S+x]=a}
   for(let y=0;y<S;y++)for(let x=0;x<S;x++){let a=0;for(let i=-R;i<=R;i++){const yy=Math.min(S-1,Math.max(0,y+i));a+=t[yy*S+x]*k[i+R]}m[y*S+x]=a}
   return BOXN[key]=m}
+function blendCrops(a,b,t){if(!b||t<=.02)return a;if(t>=.98)return b;const S=a.canvas.width;if(b.canvas.width!==S)return t<.5?a:b;
+  const cv=document.createElement('canvas');cv.width=cv.height=S;const x=cv.getContext('2d');x.drawImage(a.canvas,0,0);x.globalAlpha=t;x.drawImage(b.canvas,0,0);return{...a,canvas:cv}}
 async function makeCrop(src,face,o){return ENGINE==='max'&&M.hs&&M.hsE?makeCropMax(src,face,o):makeCropTurbo(src,face,o)}
 /* "dettaglio cinema": il ritaglio 512 viene diviso in 4 immagini 256 a pixel alterni, scambiate e riunite (pixel boost di FaceFusion) */
 function pbScale(face){const m=similarity(face.kps,TPL256);return Math.hypot(m[0][0],m[1][0])}
@@ -843,7 +845,8 @@ async function swapSequence(N,drawFrame,W,H,o,p0,p1){
   const work=document.createElement('canvas');work.width=W;work.height=H;
   const outc=document.createElement('canvas');outc.width=W;outc.height=H;const ox=outc.getContext('2d');
   const pc=$('#procCanvas');pc.width=W;pc.height=H;const px=pc.getContext('2d');
-  const res=[];let prev=null,hold=0,found=0,crops=null,lastAI=-99;const tl=performance.now();
+  const res=[];let prev=null,hold=0,found=0,crops=null,lastAI=-99,cA=null,cB=null,iA=-1,iB=-1;const tl=performance.now();
+  const kc=document.createElement('canvas');kc.width=W;kc.height=H;
   const FS=FrameStore(W,H,N*2);res.store=FS;const tm={det:0,ai:0,other:0,n:0,nai:0};
   const dS=Math.max(W,H)<=640?Math.ceil(Math.max(W,H)/32)*32:480;
   const single=o.who!=='all',pd=single?p0+(p1-p0)*.2:p0;let track=null;
@@ -865,7 +868,14 @@ async function swapSequence(N,drawFrame,W,H,o,p0,p1){
     else{const t2=performance.now();faces=await detect(work,0.5,dS);tm.det+=performance.now()-t2;faces=smooth(prev,faces);
       if(faces.length){prev=faces;hold=0;found++}else if(prev&&hold<3){faces=prev;hold++}else{prev=null;o.tstate={}}}
     ox.drawImage(work,0,0);
-    if(faces.length&&(i-lastAI>=o.every||!crops||crops.length!==faces.length)){const ts=performance.now();crops=[];for(let k=0;k<faces.length;k++){o.slot=k;crops.push(await swapFace(work,outc,faces[k],o))}lastAI=i;const d=performance.now()-ts;tm.ai+=d;tm.nai++}
+    /* modalità veloce con un volto: l'IA lavora solo su alcuni fotogrammi e in mezzo i due volti vicini si fondono, seguendo la testa a ogni fotogramma (niente scatti) */
+    if(single&&o.every>1){const f=track[i];
+      if(f){if(iB===i&&cB){cA=cB;iA=iB;cB=null;iB=-1}
+        if(!cA){const ts=performance.now();o.slot=0;cA=await makeCrop(work,f,o);iA=i;tm.ai+=performance.now()-ts;tm.nai++}
+        if(iB<=i){const j=Math.min(N-1,(Math.floor(i/o.every)+1)*o.every);if(j>i&&track[j]){await drawFrame(j,kc,true);const ts=performance.now();o.slot=0;cB=await makeCrop(kc,track[j],o);iB=j;tm.ai+=performance.now()-ts;tm.nai++}else{cB=null;iB=-1}}
+        const t=cB?(i-iA)/(iB-iA):0,c=blendCrops(cA,cB,t);pasteCrop(outc,c,f,o.mv);if(o.enh&&M.enh&&!(c.B>1))await enhanceCrop(outc,c,f)}
+      else{cA=cB=null;iA=iB=-1;o.tstate={}}}
+    else if(faces.length&&(i-lastAI>=o.every||!crops||crops.length!==faces.length)){const ts=performance.now();crops=[];for(let k=0;k<faces.length;k++){o.slot=k;crops.push(await swapFace(work,outc,faces[k],o))}lastAI=i;const d=performance.now()-ts;tm.ai+=d;tm.nai++}
     else if(faces.length)faces.forEach((fc,k)=>pasteCrop(outc,crops[k],fc.ref||!crops[k].face?fc:{...fc,kps:fc.kps.map((q,j)=>[q[0]+crops[k].face.kps[j][0]-crops[k].face0[j][0],q[1]+crops[k].face.kps[j][1]-crops[k].face0[j][1]])}));
     if(window.__FF_CAP)window.__FF_CAP.push(outc.toDataURL('image/jpeg',.97));
     if(o.label)label(outc);
