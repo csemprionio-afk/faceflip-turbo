@@ -435,8 +435,22 @@ async function makeCrop(src,face,o){
   const ts=performance.now();const r=await M.sw.run({img:tin});
   let occ=null;if(o.occ&&M[o.occ])occ=(await M[o.occ].run({img:tin})).occ.data;
   M.lastSwapMs=performance.now()-ts;
-  const p=r.out.data,a=r.alpha.data,res=new Uint8ClampedArray(N*4),op=o.opacity;
-  for(let i=0;i<N;i++){res[i*4]=p[i]*255+.5;res[i*4+1]=p[N+i]*255+.5;res[i*4+2]=p[2*N+i]*255+.5;res[i*4+3]=a[i]*(occ?occ[i]:1)*op*255+.5}
+  const p=new Float32Array(r.out.data),a=r.alpha.data,res=new Uint8ClampedArray(N*4),op=o.opacity,td=im.data;
+  const T=o.tstate?(o.tstate[o.slot||0]=o.tstate[o.slot||0]||{}):null;
+  /* 1) colore della pelle adattato alla luce della scena (media e contrasto per canale, solo dentro il viso) */
+  if(o.color!==false&&!(window.__FFX||{}).noColor){const st=[0,0,0,0,0,0,0,0,0,0,0,0];let n=0;
+    for(let i=0;i<N;i+=2){if(a[i]<.7)continue;n++;for(let c=0;c<3;c++){const v=p[c*N+i],t=td[i*4+c]/255;st[c]+=v;st[3+c]+=v*v;st[6+c]+=t;st[9+c]+=t*t}}
+    if(n>200){let g=[];for(let c=0;c<3;c++){const mp=st[c]/n,mt=st[6+c]/n,sp=Math.sqrt(Math.max(1e-6,st[3+c]/n-mp*mp)),stt=Math.sqrt(Math.max(1e-6,st[9+c]/n-mt*mt));g.push([mp,mt,Math.min(1.2,Math.max(.83,stt/sp))])}
+      if(T&&T.col)g=g.map((v,c)=>v.map((x,k)=>T.col[c][k]*.7+x*.3));if(T)T.col=g;
+      const S=.4;for(let c=0;c<3;c++){const[mp,mt,k]=g[c],kk=1+S*(k-1),sh=S*(mt-mp);for(let i=0;i<N;i++){const j=c*N+i;p[j]=mp+(p[j]-mp)*kk+sh}}}}
+  /* 2) anti-sfarfallio: dove il viso è fermo mescolo col fotogramma prima, dove si muove (bocca, occhi) tengo il nuovo */
+  let al=new Float32Array(N);for(let i=0;i<N;i++)al[i]=a[i]*(occ?occ[i]:1);
+  if(T&&T.p&&o.video&&!(window.__FFX||{}).noTF){const q=T.p,qa=T.a;for(let i=0;i<N;i++){
+      const dl=Math.abs(.3*(p[i]-q[i])+.59*(p[N+i]-q[N+i])+.11*(p[2*N+i]-q[2*N+i])),w=dl>=.08?1:.45+dl/.08*.55;
+      for(let c=0;c<3;c++){const j=c*N+i;p[j]=q[j]+(p[j]-q[j])*w}
+      const da=Math.abs(al[i]-qa[i]);al[i]=qa[i]+(al[i]-qa[i])*(da>=.25?1:.5+da*2)}}
+  if(T&&o.video){T.p=p;T.a=al}
+  for(let i=0;i<N;i++){res[i*4]=p[i]*255+.5;res[i*4+1]=p[N+i]*255+.5;res[i*4+2]=p[2*N+i]*255+.5;res[i*4+3]=al[i]*op*255+.5}
   const cc=document.createElement('canvas');cc.width=cc.height=224;cc.getContext('2d').putImageData(new ImageData(res,224,224),0,0);
   return{canvas:cc,S:224,occ};
 }
@@ -656,25 +670,57 @@ async function detectROI(c,prev){
   const f=prev[0],bw=f.box[2]-f.box[0],bh=f.box[3]-f.box[1],side=Math.max(bw,bh)*2.2,x0=(f.box[0]+f.box[2])/2-side/2,y0=(f.box[1]+f.box[3])/2-side/2,R=192;
   const r=document.createElement('canvas');r.width=r.height=R;const x=r.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,R,R);x.drawImage(c,x0,y0,side,side,0,0,R,R);
   const k=side/R;return(await detect(r,0.5,R)).slice(0,1).map(g=>({...g,box:[g.box[0]*k+x0,g.box[1]*k+y0,g.box[2]*k+x0,g.box[3]*k+y0],kps:g.kps.map(([a,b])=>[a*k+x0,b*k+y0])}))}
+/* filtro One-Euro: liscia i tremolii quando la testa è ferma, segue subito i movimenti veloci */
+function OneEuro(minC=1.0,beta=0.02,dC=1){let xp=null,dxp=null,tp=0;const al=(c,dt)=>{const r=2*Math.PI*c*dt;return r/(r+1)};
+  return{reset(){xp=null},f(x,t){if(xp===null||t<=tp){xp=x.slice();dxp=x.map(()=>0);tp=t;return x.slice()}
+    const dt=t-tp;tp=t;const ad=al(dC,dt);dxp=x.map((v,i)=>dxp[i]+ad*((v-xp[i])/dt-dxp[i]));
+    xp=x.map((v,i)=>xp[i]+al(minC+beta*Math.abs(dxp[i]),dt)*(v-xp[i]));return xp.slice()}}}
+/* traiettoria del volto lisciata guardando avanti e indietro nel video (nessun ritardo, meno tremolio) */
+function smoothTrack(K,h){const N=K.length,out=K.map(k=>k&&k.map(p=>p.slice()));
+  for(let t=0;t<N;t++){if(!K[t])continue;
+    const idx=[];for(let j=Math.max(0,t-h);j<=Math.min(N-1,t+h);j++)if(K[j])idx.push(j);if(idx.length<3)continue;
+    // retta/parabola locale ai minimi quadrati con pesi gaussiani
+    const deg=idx.length>=5?2:1;let A=[[0,0,0],[0,0,0],[0,0,0]],w=[];
+    for(const j of idx){const x=j-t,wt=Math.exp(-x*x/(2*(h*.6)*(h*.6))),v=[1,x,x*x];w.push(wt);for(let r=0;r<=deg;r++)for(let c=0;c<=deg;c++)A[r][c]+=wt*v[r]*v[c]}
+    const n=deg+1,M=A.slice(0,n).map(r=>r.slice(0,n));
+    for(let k=0;k<5;k++)for(let d=0;d<2;d++){const bb=new Array(n).fill(0);idx.forEach((j,q)=>{const x=j-t,v=[1,x,x*x];for(let r=0;r<n;r++)bb[r]+=w[q]*v[r]*K[j][k][d]});
+      // risolvo M c = bb (eliminazione di Gauss), mi serve c0
+      const m=M.map((r,i)=>[...r,bb[i]]);for(let i=0;i<n;i++){let pv=i;for(let r=i+1;r<n;r++)if(Math.abs(m[r][i])>Math.abs(m[pv][i]))pv=r;[m[i],m[pv]]=[m[pv],m[i]];
+        for(let r=0;r<n;r++){if(r===i)continue;const f=m[r][i]/m[i][i];for(let c=i;c<=n;c++)m[r][c]-=f*m[i][c]}}
+      out[t][k][d]=m[0][n]/m[0][0]}}
+  return out}
 async function swapSequence(N,drawFrame,W,H,o,p0,p1){
+  o.tstate={};o.video=true;const X=window.__FFX||{};
   const work=document.createElement('canvas');work.width=W;work.height=H;
   const outc=document.createElement('canvas');outc.width=W;outc.height=H;const ox=outc.getContext('2d');
   const pc=$('#procCanvas');pc.width=W;pc.height=H;const px=pc.getContext('2d');
   const res=[];let prev=null,hold=0,found=0,crops=null,lastAI=-99;const tl=performance.now();
   const FS=FrameStore(W,H,N*2);res.store=FS;const tm={det:0,ai:0,other:0,n:0,nai:0};
   const dS=Math.max(W,H)<=640?Math.ceil(Math.max(W,H)/32)*32:480;
+  const single=o.who!=='all',pd=single?p0+(p1-p0)*.2:p0;let track=null;
+  if(single){ /* passo 1: trovo il volto in tutti i fotogrammi */
+    const K=new Array(N).fill(null),B=new Array(N).fill(null);
+    for(let i=0;i<N;i++){if(CANCEL)throw new Error('cancel');await drawFrame(i,work,true);
+      const t2=performance.now();let f=(prev&&!hold&&i%30)?await detectROI(work,prev):[];if(!f.length)f=await detect(work,0.5,dS);tm.det+=performance.now()-t2;
+      if(f.length){prev=f.slice(0,1);hold=0;K[i]=f[0].kps;B[i]=f[0];found++}else{hold++;if(hold>3)prev=null}
+      if(i%3===0)pbar(p0+(pd-p0)*(i+1)/N,`Seguo il volto: fotogramma ${i+1} di ${N}`,0)}
+    for(let i=0;i<N;i++)if(!K[i]){for(let d=1;d<=3;d++){const j=[i-d,i+d].find(j=>j>=0&&j<N&&K[j]&&B[j]&&!B[j].fill);if(j!==undefined){K[i]=K[j];B[i]={...B[j],fill:1};break}}}
+    const S=X.noSmooth?K:smoothTrack(K,X.h||3);track=S.map((k,i)=>k?{...B[i],kps:k}:null);prev=null;hold=0;
+  }
   for(let i=0;i<N;i++){
     if(CANCEL)throw new Error('cancel');
-    let t1=performance.now();await drawFrame(i,work);
-    let t2=performance.now();let faces=(o.who!=='all'&&prev&&!hold&&i%30)?await detectROI(work,prev):[];if(!faces.length)faces=await detect(work,0.5,dS);tm.det+=performance.now()-t2;faces=o.who==='all'?faces:faces.slice(0,1);faces=smooth(prev,faces);
-    if(faces.length){prev=faces;hold=0;found++}else if(prev&&hold<3){faces=prev;hold++}else prev=null;
+    await drawFrame(i,work);let faces;
+    if(single){faces=track[i]?[track[i]]:[];if(!faces.length)o.tstate={}}
+    else{const t2=performance.now();faces=await detect(work,0.5,dS);tm.det+=performance.now()-t2;faces=smooth(prev,faces);
+      if(faces.length){prev=faces;hold=0;found++}else if(prev&&hold<3){faces=prev;hold++}else{prev=null;o.tstate={}}}
     ox.drawImage(work,0,0);
-    if(faces.length&&(i-lastAI>=o.every||!crops||crops.length!==faces.length)){const ts=performance.now();crops=[];for(const fc of faces)crops.push(await swapFace(work,outc,fc,o));lastAI=i;const d=performance.now()-ts;tm.ai+=d;tm.nai++}
+    if(faces.length&&(i-lastAI>=o.every||!crops||crops.length!==faces.length)){const ts=performance.now();crops=[];for(let k=0;k<faces.length;k++){o.slot=k;crops.push(await swapFace(work,outc,faces[k],o))}lastAI=i;const d=performance.now()-ts;tm.ai+=d;tm.nai++}
     else if(faces.length)faces.forEach((fc,k)=>pasteCrop(outc,crops[k],fc));
+    if(window.__FF_CAP)window.__FF_CAP.push(outc.toDataURL('image/jpeg',.97));
     if(o.label)label(outc);
     res.push(await FS.put(outc));
     px.drawImage(outc,0,0);tm.n++;
-    const el=(performance.now()-tl)/1000;tm.other=el*1000-tm.det-tm.ai;pbar(p0+(p1-p0)*(i+1)/N,`Fotogramma ${i+1} di ${N}`,el/(i+1)*(N-i-1));
+    const el=(performance.now()-tl)/1000;tm.other=el*1000-tm.det-tm.ai;pbar(pd+(p1-pd)*(i+1)/N,`Fotogramma ${i+1} di ${N}`,el/(i+1)*(N-i-1));
     $('#procHint').textContent=`Per fotogramma: ricerca volto ${Math.round(tm.det/tm.n)} ms · IA ${tm.nai?Math.round(tm.ai/tm.nai):0} ms · resto ${Math.round(tm.other/tm.n)} ms · ${M.ep==='webgpu'?'GPU':'CPU'}`;M.timing=$('#procHint').textContent;
   }
   if(!found)throw new Error('Nessun volto trovato');
@@ -703,7 +749,7 @@ async function runVideoUI(){
   CANCEL=false;const t0=performance.now();
   $('#procSheet').classList.remove('hidden');$('#procStage').classList.remove('hidden');pbar(0,'Preparo',0);$('#procHint').textContent='Tieni lo schermo acceso e non uscire dall\'app.';
   try{
-    const o={boost:1,opacity:+$('#oOp').value,who:$('#vWho').value,every:+$('#vEvery').value,label:$('#oLabel').checked,occ:$('#oOcc').value==='no'?null:($('#oOcc').value==='precise'||MODE==='gif')?'occ':'occf',enh:$('#oEnh').value==='all'||($('#oEnh').value==='photo'&&MODE==='gif')};
+    const o={boost:1,opacity:+$('#oOp').value,who:$('#vWho').value,every:+$('#vEvery').value,label:$('#oLabel').checked,fps:+$('#vFps').value,occ:$('#oOcc').value==='no'?null:($('#oOcc').value==='precise'||MODE==='gif')?'occ':'occf',enh:$('#oEnh').value==='all'||($('#oEnh').value==='photo'&&MODE==='gif')};
     pbar(0,'Preparo la tua identità',0);await ensureSwap(f);await prepExtras(o);
     const sc=Math.min(1,+$('#vRes').value/Math.min(V.w,V.h)),W=even(V.w*sc),H=even(V.h*sc);
     if(isGif){
@@ -719,7 +765,7 @@ async function runVideoUI(){
       if(v.readyState<1)await once(v,'loadedmetadata',15000);
       pbar(0,'Carico i fotogrammi del video',0);
       const src=await extractFrames(v,tr.s,tr.l,fps,W,H,p=>pbar(.1*p,'Carico i fotogrammi del video'));
-      const draw=async(i,cv)=>{const bm=await src.store.bmp(src[i]);cv.getContext('2d',{willReadFrequently:true}).drawImage(bm,0,0);bm.close&&bm.close();src[i]=null};
+      const draw=async(i,cv,keep)=>{const bm=await src.store.bmp(src[i]);cv.getContext('2d',{willReadFrequently:true}).drawImage(bm,0,0);if(keep){if(bm!==src[i])bm.close&&bm.close();return}bm.close&&bm.close();src[i]=null};
       const res=await swapSequence(src.length,draw,W,H,o,.1,.88);
       pbar(.88,'Monto il video con l\'audio',0);
       const blob=await encodeVideo(res,{W,H,fps,start:tr.s,dur:res.length/fps},prime,p=>pbar(.88+.12*p));

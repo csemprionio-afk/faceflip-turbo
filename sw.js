@@ -1,5 +1,5 @@
 /* FaceFlip Turbo: funziona offline. App salvata nel telefono, aggiornata in sottofondo quando c'è internet. */
-const SHELL='ff-shell-v4';
+const SHELL='ff-shell-v5';
 /* aggiunge le intestazioni che sbloccano i 4 nuclei del processore (GitHub Pages non le manda) */
 function coi(res){if(!res||res.status===0||res.type==='opaque')return res;const h=new Headers(res.headers);
   h.set('Cross-Origin-Opener-Policy','same-origin');h.set('Cross-Origin-Embedder-Policy','require-corp');h.set('Cross-Origin-Resource-Policy','same-origin');
