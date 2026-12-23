@@ -951,19 +951,21 @@ function half(id,S){const h=S/2,out=new ImageData(h,h),d=out.data,s=id.data;
   for(let y=0;y<h;y++)for(let x=0;x<h;x++){const o=(y*h+x)*4,i=(y*2*S+x*2)*4;for(let k=0;k<3;k++)d[o+k]=(s[i+k]+s[i+4+k]+s[i+S*4+k]+s[i+S*4+4+k])/4;d[o+3]=255}return out}
 const dratio=(l,a,b,c,d)=>Math.hypot(l[a][0]-l[b][0],l[a][1]-l[b][1])/(Math.hypot(l[c][0]-l[d][0],l[c][1]-l[d][1])+1e-6);
 /* preparo il volto: 68 punti, ritaglio 512, volume di caratteristiche e posa della testa */
-/* grafica con mezza precisione (shader-f16): versione fp16, più veloce; altrimenti versione fp32 che va ovunque */
-async function lpgName(){if(M.lpgN)return M.lpgN;let f16=false;try{if(navigator.gpu&&!window.__FF_NO_GPU&&EPC.lpgen!=='wasm'){const ad=await navigator.gpu.requestAdapter();f16=!!(ad&&ad.features&&ad.features.has('shader-f16'))}}catch(e){}return M.lpgN=f16?'lpgen':'lpgen32'}
+/* versione fp16 (più veloce, anche sul processore); se la grafica non ha la mezza precisione (shader-f16) uso la versione fp32 che va ovunque */
+async function lpgName(){if(M.lpgN)return M.lpgN;let n='lpgen';try{if(navigator.gpu&&!window.__FF_NO_GPU&&EPC.lpgen32!=='wasm'){const ad=await navigator.gpu.requestAdapter();if(ad&&!(ad.features&&ad.features.has('shader-f16')))n='lpgen32'}}catch(e){}return M.lpgN=n}
 async function lpPrepare(c,f){
   const L=await lm68(c,f),avg=(a,z)=>{let x=0,y=0;for(let i=a;i<z;i++){x+=L[i][0];y+=L[i][1]}return[x/(z-a),y/(z-a)]};
   let k=[avg(36,42),avg(42,48),L[30],L[48],L[54]];const n=k[2];k=k.map(([x,y])=>[(x-n[0])*1.5+n[0],(y-n[1])*1.5+n[1]]);
   const Mx=similarity(k,FFHQ512),W=c.width,H=c.height,src=c.getContext('2d',{willReadFrequently:true}).getImageData(0,0,W,H).data;
   const c512=cropRep(src,W,H,Mx,512),c256=half(c512,512);
   const r=await M.lpenc.run({input:toTensor(c256,0,1/255,256)});
-  const P={Mx,fv:r.fv,pitch:r.pitch.data[0],yaw:r.yaw.data[0],roll:r.roll.data[0],scale:r.scale.data[0],tr:Array.from(r.translation.data),ex:Float32Array.from(r.expression.data),mp:Float32Array.from(r.motion_points.data),L,nose:L[30]};
+  const P={Mx,c512,fv:r.fv,pitch:r.pitch.data[0],yaw:r.yaw.data[0],roll:r.roll.data[0],scale:r.scale.data[0],tr:Array.from(r.translation.data),ex:Float32Array.from(r.expression.data),mp:Float32Array.from(r.motion_points.data),L,nose:L[30]};
   P.er=[dratio(L,37,40,39,36),dratio(L,43,46,45,42)];P.lr=dratio(L,62,66,54,48);
   P.mpT=lpPts(P,P.ex,rotM(P.pitch,P.yaw,P.roll));return P}
 function lpPts(P,e,R){const s=new Float32Array(63);for(let k=0;k<21;k++)for(let i=0;i<3;i++){let v=0;for(let j=0;j<3;j++)v+=P.mp[k*3+j]*R[i][j];s[k*3+i]=P.scale*(v+e[k*3+i])+P.tr[i]}return s}
 /* un fotogramma del volto con i movimenti richiesti */
+function lpCheck(cc,ref){const g=cc.getContext('2d').getImageData(128,128,256,256).data;let d=0,n=0;
+  for(let y=0;y<256;y+=2)for(let x=0;x<256;x+=2){const i=(y*256+x)*4,j=((y+128)*512+x+128)*4;for(let k=0;k<3;k++){d+=Math.abs(g[i+k]-ref.data[j+k]);n++}}return d/n}
 async function lpFrame(P,q){
   const e=Float32Array.from(P.ex),E=(k,j,v)=>{e[k*3+j]+=v};
   const sm=q.smile||0;if(sm>0){E(20,1,-.015*sm);E(14,1,-.025*sm);E(17,1,.01*sm);E(17,2,.004*sm);E(3,1,-.0045*sm);E(7,1,-.0045*sm)}
@@ -1068,7 +1070,11 @@ async function runAnim(){
     const N=Math.max(2,Math.round(o.T*o.fps)),FF=faceFps(o),NK=P?Math.ceil(o.T*FF)+1:0,keys=[];
     const pF=P?.8:0,tk=performance.now(),pc=$('#procCanvas');pc.width=W;pc.height=H;const px=pc.getContext('2d');
     for(let k=0;k<NK;k++){if(CANCEL)throw new Error('cancel');const s=Math.min(o.T,k/FF);
-      const cc=await lpFrame(P,faceMotion(o.face,s,o.T));keys.push(await createImageBitmap(cc));
+      let cc=await lpFrame(P,faceMotion(o.face,s,o.T));
+      /* controllo di sicurezza: il primo fotogramma deve somigliare alla foto; se la grafica sbaglia i calcoli passo al processore */
+      if(k===0){const bad=lpCheck(cc,P.c512);M.lpCheck=bad;if(bad>25&&EPC[M.lpgN]==='webgpu'){toast('La grafica del telefono sbaglia questo calcolo: passo al processore (più lento)',6000);
+        EPC[M.lpgN]='wasm';saveEPC();try{await M[M.lpgN].release()}catch(e){}M[M.lpgN]=null;await ensureExtra(M.lpgN,'il modello che anima il volto');cc=await lpFrame(P,faceMotion(o.face,s,o.T))}}
+      keys.push(await createImageBitmap(cc));
       const el=(performance.now()-tk)/1000;pbar(.05+pF*(k+1)/NK,`Il volto prende vita: ${k+1} di ${NK}`,el/(k+1)*(NK-k-1)+N*.1);
       px.drawImage(base,0,0);drawInv(pc,cc,P.Mx);
       $('#procHint').textContent=`Volto: ${Math.round(M.lpMs)} ms per fotogramma · ${EPC[M.lpgN]==='webgpu'?'GPU':'CPU'}`;M.timing=$('#procHint').textContent;await frame()}
