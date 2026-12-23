@@ -665,7 +665,12 @@ $('#go').onclick=async()=>{
 function openResult(r){
   cur=r;const st=$('#resStage');st.innerHTML='';
   if(r.type==='gif'){$('#resAnim').classList.add('hidden');$('#resSub').textContent='GIF pronta in '+fmtDur(r.secs)+(r.timing?'\n'+r.timing:'');$('#resSub').style.whiteSpace='pre-line';st.innerHTML=`<img alt="" src="${r.url}" style="display:block;max-width:100%;max-height:60vh">`;$('#resSheet').classList.remove('hidden');return}
-  if(r.type==='video'){$('#resAnim').classList.add('hidden');$('#resSub').textContent='Video pronto in '+fmtDur(r.secs)+(r.anim?' · foto animata, senza audio':' · con l\'audio originale')+(r.timing?'\n'+r.timing:'');$('#resSub').style.whiteSpace='pre-line';st.innerHTML=`<video src="${r.url}" controls playsinline autoplay loop style="display:block;max-width:100%;max-height:60vh"></video>`;$('#resSheet').classList.remove('hidden');return}
+  if(r.type==='video'){$('#resAnim').classList.add('hidden');$('#resSub').textContent='Video pronto in '+fmtDur(r.secs)+(r.anim?' · foto animata, senza audio':' · con l\'audio originale')+(r.timing?'\n'+r.timing:'');$('#resSub').style.whiteSpace='pre-line';st.innerHTML=`<div style="position:relative"><video src="${r.url}" controls playsinline muted autoplay loop preload="auto" style="display:block;max-width:100%;max-height:60vh"></video>${r.anim?'':'<button class="btn2" id="resSnd" style="position:absolute;top:8px;right:8px;padding:6px 10px">🔇 Tocca per l\'audio</button>'}</div>`;
+    $('#resSheet').classList.remove('hidden');
+    /* Android blocca l'avvio automatico con l'audio: parto muto e l'audio si accende con un tocco */
+    const rv=st.querySelector('video');rv.muted=true;const go=()=>rv.play().catch(()=>{});go();rv.addEventListener('loadeddata',go,{once:true});
+    const sb=st.querySelector('#resSnd');if(sb)sb.onclick=()=>{rv.muted=!rv.muted;sb.textContent=rv.muted?'🔇 Tocca per l\'audio':'🔊 Audio acceso';go()};
+    rv.addEventListener('volumechange',()=>{if(sb)sb.textContent=rv.muted?'🔇 Tocca per l\'audio':'🔊 Audio acceso'});return}
   $('#resAnim').classList.remove('hidden');$('#resSub').textContent='Fatto in '+r.secs.toFixed(1).replace('.',',')+' s · trascina la linea per confrontare';
   const w=document.createElement('div');w.className='cmp';w.innerHTML=`<img alt="Prima" src="${r.before}" style="display:block;max-width:100%;max-height:60vh"><div class="after"><img alt="Dopo" src="${r.url}"></div><div class="ln"></div><span class="lb" style="left:10px">Prima</span><span class="lb" style="right:10px">Dopo</span>`;st.appendChild(w);
   const a=w.querySelector('.after'),ln=w.querySelector('.ln');const set=p=>{p=Math.max(0,Math.min(1,p));a.style.clipPath=`inset(0 0 0 ${p*100}%)`;ln.style.left=p*100+'%'};set(.5);
@@ -752,6 +757,8 @@ function smooth(prev,cur,a=.6){if(!prev||!cur.length)return cur;return cur.map(f
   let best=null,bd=1e9;for(const p of prev){const d=Math.hypot((p.box[0]+p.box[2])/2-c[0],(p.box[1]+p.box[3])/2-c[1]);if(d<bd){bd=d;best=p}}
   if(!best||bd>sz*.25)return f;return{...f,kps:f.kps.map((k,i)=>[best.kps[i][0]*(1-a)+k[0]*a,best.kps[i][1]*(1-a)+k[1]*a])}})}
 const even=n=>Math.max(2,Math.round(n/2)*2);
+/* su Android un video fuori dalla pagina può non venire decodificato: lo tengo nella pagina, quasi invisibile */
+function hold(v){v.setAttribute('playsinline','');v.style.cssText='position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';document.body.appendChild(v);return v}
 function pickMime(){if(!window.MediaRecorder)return null;for(const m of['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4;codecs=avc1,mp4a','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'])try{if(MediaRecorder.isTypeSupported(m))return m}catch(e){}return''}
 $('#procCancel').onclick=()=>{CANCEL=true;$('#procSub').textContent='Annullamento…'};
 function pbar(p,txt,eta){$('#procBar').style.width=(p*100).toFixed(1)+'%';$('#procPct').textContent=Math.round(p*100)+'%';if(txt)$('#procSub').textContent=txt;if(eta!=null)$('#procTime').textContent=eta?'mancano circa '+fmtDur(eta):''}
@@ -852,7 +859,7 @@ async function runVideoUI(){
   const f=FACES.find(q=>q.id===faceSel);if(!f||!V.url)return;
   const isGif=V.kind==='gif';
   let prime=null;
-  if(!isGif){prime=document.createElement('video');prime.src=V.url;prime.playsInline=true;prime.preload='auto';
+  if(!isGif){prime=document.createElement('video');prime.src=V.url;prime.playsInline=true;prime.preload='auto';hold(prime);
     try{const AC=window.AudioContext||window.webkitAudioContext;prime._ac=new AC();prime._ac.resume()}catch(e){}
     try{const pp=prime.play();if(pp)pp.then(()=>prime.pause()).catch(()=>{})}catch(e){}}
   let wl=null;try{wl=await Promise.race([navigator.wakeLock?.request('screen'),sleep(1500).then(()=>null)])}catch(e){}
@@ -871,7 +878,7 @@ async function runVideoUI(){
       cur={type:'gif',timing:M.timing,blob,url:URL.createObjectURL(blob),thumb:null,ext:'gif',id:Date.now(),secs:(performance.now()-t0)/1000};
     }else{
       const tr=trimV(),fps=+$('#vFps').value;
-      const v=document.createElement('video');v.src=V.url;v.muted=true;v.playsInline=true;v.preload='auto';
+      const v=document.createElement('video');v.src=V.url;v.muted=true;v.playsInline=true;v.preload='auto';hold(v);
       if(v.readyState<1)await once(v,'loadedmetadata',15000);
       pbar(0,'Carico i fotogrammi del video',0);
       const src=await extractFrames(v,tr.s,tr.l,fps,W,H,p=>pbar(.1*p,'Carico i fotogrammi del video'));
@@ -884,7 +891,7 @@ async function runVideoUI(){
     }
     GAL.unshift(cur);galSave(cur);$('#procSheet').classList.add('hidden');openResult(cur);renderGal();
   }catch(e){$('#procSheet').classList.add('hidden');if(e.message==='cancel')toast('Annullato');else{console.error(e);toast('Errore: '+(e.message||e),6000)}try{prime&&prime._ac&&prime._ac.close()}catch(_){}}
-  finally{$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}}
+  finally{$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}setTimeout(()=>document.querySelectorAll('body>video').forEach(x=>{try{x.pause();x.removeAttribute('src');x.load()}catch(e){}x.remove()}),300)}
 }
 async function encodeVideo(frames,info,prime,onP){
   if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)throw new Error('Questo telefono non può creare video da qui');
