@@ -783,7 +783,14 @@ function updV(){const t=trimV(),fps=+$('#vFps').value,n=V.kind==='gif'&&V.gif?V.
   $('#vEst').textContent=`${n} fotogrammi · tempo stimato circa ${fmtDur(n*per+(V.kind==='gif'?n*0.05:t.l))}. Tieni lo schermo acceso e l'app aperta.`;
   const pv=$('#vidDrop video');if(pv)try{pv.currentTime=t.s}catch(e){}}
 ['vStart','vLen','vFps','vRes','vEvery','oOcc','oEnh'].forEach(id=>$('#'+id).addEventListener('input',updV));
-async function seek(v,t){if(Math.abs(v.currentTime-t)<1e-3&&v.readyState>=2)return;v.currentTime=t;await once(v,'seeked',10000)}
+/* salto a un istante del video: alcuni video scaricati dal web non avvisano quando hanno finito, quindi controllo anche io; se proprio non si può saltare, all'inizio ricarico il video */
+async function seek(v,t){if(Math.abs(v.currentTime-t)<1e-3&&v.readyState>=2)return;
+  for(let a=0;a<2;a++){try{v.currentTime=t+(a?.001:0)}catch(e){}
+    const ok=await new Promise(res=>{let done=false;const fin=r=>{if(done)return;done=true;clearInterval(iv);clearTimeout(to);v.removeEventListener('seeked',h);res(r)};const h=()=>fin(true);v.addEventListener('seeked',h);
+      const iv=setInterval(()=>{if(!v.seeking&&v.readyState>=2&&Math.abs(v.currentTime-t)<.06)fin(true)},100);const to=setTimeout(()=>fin(false),a?10000:5000)});
+    if(ok)return}
+  if(t<.05){v.load();await vMeta(v);if(v.readyState<2)try{await once(v,'loadeddata',8000)}catch(e){}return}
+  throw new Error('NOSEEK')}
 function smooth(prev,cur,a=.6){if(!prev||!cur.length)return cur;return cur.map(f=>{const c=[(f.box[0]+f.box[2])/2,(f.box[1]+f.box[3])/2],sz=f.box[2]-f.box[0];
   let best=null,bd=1e9;for(const p of prev){const d=Math.hypot((p.box[0]+p.box[2])/2-c[0],(p.box[1]+p.box[3])/2-c[1]);if(d<bd){bd=d;best=p}}
   if(!best||bd>sz*.25)return f;return{...f,kps:f.kps.map((k,i)=>[best.kps[i][0]*(1-a)+k[0]*a,best.kps[i][1]*(1-a)+k[1]*a])}})}
@@ -812,7 +819,10 @@ async function extractFrames(v,start,dur,fps,W,H,onP){
         if(next>=N||t>=end||v.ended)return finish();v.requestVideoFrameCallback(cb)};
       v.requestVideoFrameCallback(cb);v.addEventListener('ended',finish,{once:true});v.play().catch(finish);setTimeout(finish,(dur*4+20)*1000)});
   }
-  for(let i=0;i<N;i++){if(CANCEL)throw new Error('cancel');if(!out[i]){await seek(v,start+i/fps);await grab(i);onP((i+1)/N)}}
+  /* fotogrammi mancanti: li cerco saltando; se il video non lo permette uso il fotogramma vicino già preso */
+  let noseek=false;for(let i=0;i<N;i++){if(CANCEL)throw new Error('cancel');if(!out[i]&&!noseek){try{await seek(v,start+i/fps);await grab(i);onP((i+1)/N)}catch(e){if(e.message!=='NOSEEK')throw e;noseek=true}}}
+  if(noseek){const have=out.map((f,i)=>f?i:-1).filter(i=>i>=0);if(!have.length)throw new Error('il telefono non riesce a leggere questo video. Prova un video registrato con la fotocamera');
+    for(let i=0;i<N;i++)if(!out[i]){const j=have.reduce((b,k)=>Math.abs(k-i)<Math.abs(b-i)?k:b,have[0]);out[i]=FS.mem?await createImageBitmap(out[j]):out[j]}}
   return out;
 }
 
@@ -935,7 +945,7 @@ async function runVideoUI(){
       cur={type:'video',timing:M.timing,blob,url:URL.createObjectURL(blob),thumb:th.toDataURL('image/jpeg',.8),ext:/mp4/.test(blob.type)?'mp4':'webm',id:Date.now(),secs:(performance.now()-t0)/1000};
     }
     GAL.unshift(cur);galSave(cur);$('#procSheet').classList.add('hidden');openResult(cur);renderGal();
-  }catch(e){$('#procSheet').classList.add('hidden');if(e.message==='cancel')toast('Annullato');else{console.error(e);toast('Errore: '+(e.message||e),6000)}}
+  }catch(e){$('#procSheet').classList.add('hidden');if(e.message==='cancel')toast('Annullato');else{console.error(e);toast(e.message==='NOSEEK'?'Questo video non si lascia leggere bene (succede con alcuni video del web). Prova a salvarlo di nuovo o usa un video della fotocamera':'Errore: '+(e.message||e),8000)}}
   finally{CJ.clear();if(prime&&prime.closest&&prime.closest('#vidDrop'))try{prime.loop=true;prime.muted=true;prime.play().catch(()=>{})}catch(e){}$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}setTimeout(()=>document.querySelectorAll('body>video').forEach(x=>{try{x.pause();x.removeAttribute('src');x.load()}catch(e){}x.remove()}),300)}
 }
 async function encodeVideo(frames,info,prime,onP){
@@ -944,7 +954,7 @@ async function encodeVideo(frames,info,prime,onP){
   const stream=rec.captureStream(info.fps);const v=prime;let ac=prime._ac||null,audio=false;
   try{if(!ac){const AC=window.AudioContext||window.webkitAudioContext;ac=new AC()}const src=v._srcNode||(v._srcNode=ac.createMediaElementSource(v)),dst=ac.createMediaStreamDestination();src.connect(dst);dst.stream.getAudioTracks().forEach(t=>stream.addTrack(t));await ac.resume();audio=dst.stream.getAudioTracks().length>0;v.muted=false}catch(e){console.warn('audio',e);v.muted=true}
   await vMeta(v);
-  v.pause();await seek(v,info.start);
+  v.pause();try{await seek(v,info.start)}catch(e){if(e.message!=='NOSEEK')throw e}
   const isBm=frames[0] instanceof ImageBitmap,cache=new Map(),get=i=>{if(i<0||i>=frames.length)return null;if(isBm)return Promise.resolve(frames[i]);if(!cache.has(i))cache.set(i,createImageBitmap(frames[i]));return cache.get(i)};
   rx.drawImage(await get(0),0,0);
   const mime=pickMime(),mr=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:info.H>=1000?10e6:6e6}:{});const chunks=[];mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
