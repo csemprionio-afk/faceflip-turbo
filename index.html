@@ -118,7 +118,7 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
 
   <div class="card" id="setup">
     <h3>⚡ Prepara Pix Turbo</h3>
-    <p class="hint" id="setupHint">La prima volta scarica i modelli di IA: circa <b>110 MB</b> (più 40 MB per le opzioni mani/cibo e volto nitido, solo quando servono), meglio con il Wi‑Fi. Poi restano nel telefono e la volta dopo parte in pochi secondi.</p>
+    <p class="hint" id="setupHint">La prima volta scarica i modelli di IA: circa <b>110 MB</b> (più 40 MB per mani/cibo e volto nitido, scaricati subito dopo in sottofondo), meglio con il Wi‑Fi. Poi restano nel telefono e funziona anche offline. La prima volta prova anche quale motore è più veloce sul tuo telefono: può volerci un minuto.</p>
     <div class="bar"><i id="ldBar"></i></div>
     <div class="pinfo"><span id="ldTxt">Pronto a scaricare</span><span id="ldPct"></span></div>
     <pre id="diag" class="hidden" style="white-space:pre-wrap;font-size:11.5px;color:#ffb4b4;background:#2a1d22;border-radius:10px;padding:10px;margin:10px 0 0;user-select:text"></pre>
@@ -274,13 +274,31 @@ async function ensureExtra(name,label){
   const total=MAN[name+'.skel'].size+MAN[name+'.q8'].size;let got=0;
   M[name]=await loadPacked(name,n=>{got+=n;$('#procSub').textContent=`Scarico ${label}: ${Math.round(got/total*100)}%`;$('#busyTxt').textContent=`Scarico ${label}: ${Math.round(got/total*100)}%`},label);
   return M[name]}
+/* sceglie da solo il motore più veloce per ogni modello: grafica (WebGPU) o processore (WASM, più nuclei) */
+const SHAPES={det:{_det:[1,3,640,640]},arc:{src:[1,3,224,224]},pred:{emb_in:[1,512],feat_in:[1,512,7,7]},swap:{img:[1,3,224,224]},occ:{img:[1,3,224,224]},occf:{img:[1,3,224,224]},enh:{img:[1,3,256,256]}};
+const EPC=(()=>{try{return JSON.parse(localStorage.getItem('ff_epc')||'{}')}catch(e){return{}}})();
+function feedsFor(s,label){const sh=SHAPES[label]||{},f={};for(const n of s.inputNames){const d=sh[n]||sh._det||[1,3,224,224];f[n]=new ort.Tensor('float32',new Float32Array(d.reduce((a,b)=>a*b,1)).fill(.5),d)}return f}
+const withTimeout=(pr,ms)=>Promise.race([pr,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))]);
+async function timeRun(s,label,lim=60000){const f=feedsFor(s,label);const t0=performance.now();await withTimeout(s.run(f),lim);const t=performance.now();await withTimeout(s.run(f),Math.max(1000,lim-(t-t0)));return performance.now()-t}
 async function makeSession(bytes,label){
   const opts={graphOptimizationLevel:'all'};
-  if(navigator.gpu&&!window.__FF_NO_GPU){
-    try{const s=await ort.InferenceSession.create(bytes,{...opts,executionProviders:['webgpu']});return{s,ep:'webgpu'}}catch(e){console.warn(label,'webgpu',e);M.gpuErr=(e&&e.message)||String(e)}
-  }
-  const s=await ort.InferenceSession.create(bytes,{...opts,executionProviders:['wasm']});return{s,ep:'wasm'};
+  const mkW=()=>ort.InferenceSession.create(bytes,{...opts,executionProviders:['wasm']});
+  if(!navigator.gpu||window.__FF_NO_GPU||EPC[label]==='wasm'){const s=await mkW();return{s,ep:'wasm'}}
+  let g=null;
+  try{g=await withTimeout(ort.InferenceSession.create(bytes,{...opts,executionProviders:['webgpu']}),60000)}catch(e){console.warn(label,'webgpu',e);M.gpuErr=(e&&e.message)||String(e)}
+  if(!g){EPC[label]='wasm';saveEPC();return{s:await mkW(),ep:'wasm'}}
+  if(EPC[label]==='webgpu')return{s:g,ep:'webgpu'};
+  /* prima volta: misuro grafica e processore e tengo il più veloce (la scelta resta salvata) */
+  for(const sel of ['#ldTxt','#busyTxt','#procSub']){const el=$(sel);if(el)el.textContent='Scelgo il motore più veloce per il tuo telefono…'}await frame();
+  let tg=1e9,tw=1e9,w=null;
+  try{tg=await timeRun(g,label,15000)}catch(e){console.warn(label,'gpu run',e)}
+  try{w=await mkW();tw=await timeRun(w,label)}catch(e){console.warn(label,'wasm run',e)}
+  (M.bench=M.bench||{})[label]={gpu:Math.round(tg),cpu:Math.round(tw)};
+  const useG=tg<=tw*0.9||!w;EPC[label]=useG?'webgpu':'wasm';saveEPC();
+  if(useG){if(w)try{await w.release()}catch(e){}return{s:g,ep:'webgpu'}}
+  try{await g.release()}catch(e){}return{s:w,ep:'wasm'};
 }
+function saveEPC(){try{localStorage.setItem('ff_epc',JSON.stringify(EPC))}catch(e){}}
 let STEP='';
 async function loadAll(){
   $('#ldBtn').disabled=true;$('#ldBtn').textContent='Caricamento…';
@@ -400,7 +418,7 @@ async function ensureSwap(f){
   const b=new Uint8Array(M.swapBytes);
   for(const[k,[off,sz]]of Object.entries(M.meta.patch)){const a=out[k].data;if(a.length!==sz)throw new Error('Pesi '+k+' errati');b.set(new Uint8Array(a.buffer,a.byteOffset,sz*4),off)}
   if(M.sw){try{await M.sw.release()}catch(e){}M.sw=null}
-  const s=await makeSession(b,'swap');M.sw=s.s;M.ep=s.ep;M.swFor=key;
+  const s=await makeSession(b,'swap');M.sw=s.s;M.ep=s.ep;M.swFor=key;M.eps=Object.assign(M.eps||{},{swap:s.ep});
   $('#stDot').className='dot '+(M.ep==='webgpu'?'ok':'err');$('#stTxt').textContent=M.ep==='webgpu'?'Turbo · GPU':'Turbo · CPU';gfxInfo();
 }
 const TPL256=TPL224.map(([x,y])=>[x+16,y+16]);
