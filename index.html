@@ -101,7 +101,7 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
 <body>
 <header><div class="wrap">
   <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ee6d6"/><stop offset=".5" stop-color="#8a5cff"/><stop offset="1" stop-color="#ff4fd8"/></linearGradient></defs><rect width="40" height="40" rx="12" fill="#14141c"/><circle cx="15" cy="19" r="8.5" fill="none" stroke="url(#lg)" stroke-width="3"/><circle cx="25" cy="21" r="8.5" fill="none" stroke="url(#lg)" stroke-width="3" opacity=".85"/><path d="M9 33c3-3 7-4 11-4s8 1 11 4" fill="none" stroke="url(#lg)" stroke-width="2.4" stroke-linecap="round"/></svg>
-  <div class="brand" style="white-space:nowrap">Face<b>Flip</b><span class="tb">⚡ Turbo</span><small id="appv" style="opacity:.55;font-size:11px;margin-left:6px">v14</small></div>
+  <div class="brand" style="white-space:nowrap">Face<b>Flip</b><span class="tb">⚡ Turbo</span><small id="appv" style="opacity:.55;font-size:11px;margin-left:6px">v15</small></div>
   <div class="pill"><span class="dot" id="stDot"></span><span id="stTxt">Non avviato</span></div>
 </div></header>
 
@@ -726,7 +726,7 @@ if(CRASHED)setTimeout(()=>toast('L\'app si era chiusa durante: '+({video:'un vid
 $('#resClose').onclick=()=>{$('#resSheet').classList.add('hidden');const v=$('#resStage video');if(v)v.pause()};
 let DL=null;
 /* app installabile e offline */
-const APPV='14';
+const APPV='15';
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{try{r.update()}catch(e){}}).catch(e=>console.warn('sw',e));
   /* quando arriva una versione nuova dell'app, la pagina si ricarica da sola una volta */
   let hadCtl=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadCtl&&!sessionStorage.getItem('ffupd')&&!document.querySelector('#procSheet:not(.hidden)')){sessionStorage.setItem('ffupd','1');location.reload()}hadCtl=true});
@@ -754,7 +754,7 @@ $('#resSave').onclick=async()=>{if(!cur)return;const dl=await getDL();
 let MODE='photo';const V={url:null,dur:0,w:0,h:0,kind:'video',gif:null};let CANCEL=false;
 const fmtDur=s=>{s=Math.max(0,Math.round(s));return s<60?s+' s':Math.floor(s/60)+' min '+String(s%60).padStart(2,'0')+' s'};
 const once=(el,ev,ms)=>new Promise((res,rej)=>{let t;const h=e=>{clearTimeout(t);el.removeEventListener(ev,h);res(e)};el.addEventListener(ev,h);if(ms)t=setTimeout(()=>{el.removeEventListener(ev,h);rej(new Error('Il video non risponde ('+ev+')'))},ms)});
-function resetSeq(){if(V.url)URL.revokeObjectURL(V.url);if(V.gif)try{V.gif.dec.close()}catch(e){}Object.assign(V,{url:null,dur:0,w:0,h:0,gif:null});
+function resetSeq(){if(V.url)URL.revokeObjectURL(V.url);if(V.gif)try{V.gif.dec.close()}catch(e){}Object.assign(V,{url:null,dur:0,w:0,h:0,gif:null,file:null,repaired:false});
   const d=$('#vidDrop');d.className='drop';d.innerHTML=`${MODE==='gif'?'✨':'🎬'}<div>${MODE==='gif'?'Tocca per scegliere una GIF':'Tocca per scegliere un video'}</div>`;d.onclick=()=>needAI()&&(MODE==='gif'?$('#fGif'):$('#fVid')).click();
   $('#vidMeta').textContent='';$('#vidOpts').classList.add('hidden')}
 $$('#modeSeg button').forEach(b=>b.onclick=()=>{const prevMode=MODE;MODE=b.dataset.mode;$$('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));
@@ -763,10 +763,33 @@ $$('#modeSeg button').forEach(b=>b.onclick=()=>{const prevMode=MODE;MODE=b.datas
   if(seq&&prevMode!==MODE){V.kind=MODE;resetSeq()}validate()});
 $('#vidDrop').onclick=()=>needAI()&&$('#fVid').click();
 function showSeqPreview(url,isGif){const d=$('#vidDrop');d.className='picker';d.innerHTML=(isGif?`<img alt="" src="${url}" style="display:block;width:100%;max-height:340px;object-fit:contain">`:`<video src="${url}" muted playsinline loop autoplay style="display:block;width:100%;max-height:340px"></video>`)+'<span class="chg">Cambia</span>';d.onclick=null;d.querySelector('.chg').onclick=()=>(isGif?$('#fGif'):$('#fVid')).click()}
+/* il telefono riesce ad aprire questo video? (dimensioni, durata, primo fotogramma visibile) */
+async function probeVideo(url){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=url;hold(v);
+  try{await once(v,'loadedmetadata',8000);if(!v.videoWidth||!isFinite(v.duration)||v.duration<=0)return null;
+    if(v.readyState<2)await once(v,'loadeddata',8000);const c=document.createElement('canvas');c.width=32;c.height=32;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(v,0,0,32,32);
+    return{dur:v.duration,w:v.videoWidth,h:v.videoHeight}}catch(e){return null}finally{try{v.removeAttribute('src');v.load()}catch(e){}v.remove()}}
+/* convertitore interno (ffmpeg.wasm): trasforma video del web, HEVC, WebM senza indice ecc. in un MP4 normale */
+let FFW=null,FFU=null,FFID=0;
+async function ffRun(files,args,out,onP){
+  if(!FFU){const w=await getFile('ffcore.wasm',()=>{});FFU=URL.createObjectURL(new Blob([w],{type:'application/wasm'}))}
+  if(!FFW)FFW=new Worker('ffw.js',{type:'module'});const id=++FFID;
+  return await new Promise((res,rej)=>{const h=e=>{const d=e.data;if(d.id!==id)return;if(d.progress!==undefined){onP&&onP(d.progress,d.time);return}if(d.log!==undefined){(window.__FFLOG=window.__FFLOG||[]).push(d.log);return}
+    FFW.removeEventListener('message',h);if(d.error)rej(new Error(d.error));else res(d)};FFW.addEventListener('message',h);FFW.postMessage({id,wasmURL:FFU,files,args,out},files.map(f=>f.data))})}
+async function repairVideo(file,onP){
+  const data=await file.arrayBuffer(),ext=((file.name||'').split('.').pop()||'mp4').toLowerCase().replace(/[^a-z0-9]/g,'')||'mp4',inp='in.'+ext;
+  const r=await ffRun([{name:inp,data}],['-i',inp,'-t','60','-vf',"scale=w='if(gt(iw,ih),-2,min(720,iw))':h='if(gt(iw,ih),min(720,ih),-2)',format=yuv420p",'-c:v','libx264','-preset','ultrafast','-crf','21','-g','12','-c:a','aac','-b:a','128k','-movflags','+faststart','out.mp4'],['out.mp4'],onP);
+  if(!r.res['out.mp4']||r.res['out.mp4'].length<1000)throw new Error('non riesco a convertire questo video');return new Blob([r.res['out.mp4']],{type:'video/mp4'})}
+async function openVideoFile(f,forceFix){
+  let url=URL.createObjectURL(f),info=forceFix?null:await probeVideo(url);
+  if(!info){try{URL.revokeObjectURL(url)}catch(e){}
+    busy('Il telefono non legge bene questo video: lo converto (solo la prima volta che lo usi scarica 32 MB)…');
+    try{const bl=await repairVideo(f,p=>{if(p>0)$('#busyTxt').textContent='Converto il video per il tuo telefono: '+Math.round(Math.min(1,p)*100)+'%'});url=URL.createObjectURL(bl);info=await probeVideo(url);
+      if(!info)throw new Error('neanche dopo la conversione il telefono lo legge');toast('Video convertito ✓',2500)}
+    catch(err){busyEnd();toast('Non riesco ad aprire questo video: '+(err.message||err),8000);return null}busyEnd()}
+  return{url,info,file:f}}
 $('#fVid').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
-  resetSeq();const url=URL.createObjectURL(f);const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='metadata';v.src=url;
-  try{await once(v,'loadedmetadata',15000)}catch(err){toast('Formato video non supportato');return}
-  Object.assign(V,{url,dur:v.duration,w:v.videoWidth,h:v.videoHeight,kind:'video'});showSeqPreview(url,false);
+  resetSeq();const ov=await openVideoFile(f);if(!ov)return;const{url,info}=ov;V.file=f;
+  Object.assign(V,{url,dur:info.dur,w:info.w,h:info.h,kind:'video'});showSeqPreview(url,false);
   $('#vidMeta').textContent=`${V.w}×${V.h} · ${V.dur.toFixed(1).replace('.',',')} s`;
   const st=$('#vStart'),ln=$('#vLen');st.max=Math.max(0,V.dur-.5).toFixed(1);st.value=0;ln.max=Math.min(15,V.dur).toFixed(1);ln.min=Math.min(1,V.dur).toFixed(1);ln.value=Math.min(5,V.dur).toFixed(1);
   $('#vidOpts').classList.remove('hidden');updV();validate()};
@@ -948,7 +971,10 @@ async function runVideoUI(){
       cur={type:'video',timing:M.timing,blob,url:URL.createObjectURL(blob),thumb:th.toDataURL('image/jpeg',.8),ext:/mp4/.test(blob.type)?'mp4':'webm',id:Date.now(),secs:(performance.now()-t0)/1000};
     }
     GAL.unshift(cur);galSave(cur);$('#procSheet').classList.add('hidden');openResult(cur);renderGal();
-  }catch(e){$('#procSheet').classList.add('hidden');if(e.message==='cancel')toast('Annullato');else{console.error(e);toast(e.message==='NOSEEK'?'Questo video non si lascia leggere bene (succede con alcuni video del web). Prova a salvarlo di nuovo o usa un video della fotocamera':'Errore: '+(e.message||e),8000)}}
+  }catch(e){$('#procSheet').classList.add('hidden');
+    if(!isGif&&V.file&&!V.repaired&&e.message!=='cancel'&&/NOSEEK|non risponde|aprire questo video|seeked|loadedmetadata|loadeddata/i.test(e.message||'')){V.repaired=true;CJ.clear();
+      const ov=await openVideoFile(V.file,true);if(ov){V.url=ov.url;Object.assign(V,{dur:ov.info.dur,w:ov.info.w,h:ov.info.h});showSeqPreview(ov.url,false);V.repaired=true;toast('Riprovo con il video convertito…',3000);setTimeout(()=>runVideoUI(),300);return}}
+    if(e.message==='cancel')toast('Annullato');else{console.error(e);toast(e.message==='NOSEEK'?'Questo video non si lascia leggere bene (succede con alcuni video del web). Prova a salvarlo di nuovo o usa un video della fotocamera':'Errore: '+(e.message||e),8000)}}
   finally{CJ.clear();if(prime&&prime.closest&&prime.closest('#vidDrop'))try{prime.loop=true;prime.muted=true;prime.play().catch(()=>{})}catch(e){}$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}setTimeout(()=>document.querySelectorAll('body>video').forEach(x=>{try{x.pause();x.removeAttribute('src');x.load()}catch(e){}x.remove()}),300)}
 }
 async function encodeVideo(frames,info,prime,onP){
