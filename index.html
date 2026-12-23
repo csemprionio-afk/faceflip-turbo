@@ -101,7 +101,7 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
 <body>
 <header><div class="wrap">
   <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ee6d6"/><stop offset=".5" stop-color="#8a5cff"/><stop offset="1" stop-color="#ff4fd8"/></linearGradient></defs><rect width="40" height="40" rx="12" fill="#14141c"/><circle cx="15" cy="19" r="8.5" fill="none" stroke="url(#lg)" stroke-width="3"/><circle cx="25" cy="21" r="8.5" fill="none" stroke="url(#lg)" stroke-width="3" opacity=".85"/><path d="M9 33c3-3 7-4 11-4s8 1 11 4" fill="none" stroke="url(#lg)" stroke-width="2.4" stroke-linecap="round"/></svg>
-  <div class="brand" style="white-space:nowrap">Face<b>Flip</b><span class="tb">⚡ Turbo</span></div>
+  <div class="brand" style="white-space:nowrap">Face<b>Flip</b><span class="tb">⚡ Turbo</span><small id="appv" style="opacity:.55;font-size:11px;margin-left:6px">v14</small></div>
   <div class="pill"><span class="dot" id="stDot"></span><span id="stTxt">Non avviato</span></div>
 </div></header>
 
@@ -726,7 +726,10 @@ if(CRASHED)setTimeout(()=>toast('L\'app si era chiusa durante: '+({video:'un vid
 $('#resClose').onclick=()=>{$('#resSheet').classList.add('hidden');const v=$('#resStage video');if(v)v.pause()};
 let DL=null;
 /* app installabile e offline */
-if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(e=>console.warn('sw',e));
+const APPV='14';
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{try{r.update()}catch(e){}}).catch(e=>console.warn('sw',e));
+  /* quando arriva una versione nuova dell'app, la pagina si ricarica da sola una volta */
+  let hadCtl=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadCtl&&!sessionStorage.getItem('ffupd')&&!document.querySelector('#procSheet:not(.hidden)')){sessionStorage.setItem('ffupd','1');location.reload()}hadCtl=true});
   if(!self.crossOriginIsolated&&!sessionStorage.getItem('ffcoi'))navigator.serviceWorker.ready.then(()=>{sessionStorage.setItem('ffcoi','1');location.reload()})}
 $('#oEngine').value=ENGINE;
 const useLm=()=>$('#oLm').value==='hi'||($('#oLm').value==='auto'&&ENGINE==='max');
