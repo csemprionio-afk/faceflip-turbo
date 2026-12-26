@@ -2,7 +2,7 @@
 
 App che gira tutta sul telefono, anche offline:
 - **⇄ Scambia volto** in foto, video e GIF (Turbo: MobileFaceSwap · Qualità massima: HyperSwap 256).
-- **🎬 Anima foto**: la foto diventa un video. Il volto prende vita (palpebre, sorriso, sguardo, parla) e la scena si muove in 3D.
+- **🎬 Anima foto**: la foto diventa un video. Il volto prende vita (palpebre, sorriso, sguardo, parla) e la scena si muove in 3D. Con "Copia da un video" la foto copia testa, occhi, bocca ed espressioni di un video.
 - Le creazioni restano salvate nel telefono finché non le elimini.
 
 Apri: https://csemprionio-afk.github.io/faceflip-turbo/ poi "Installa" o menu ⋮ → "Aggiungi a schermata Home".

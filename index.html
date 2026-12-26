@@ -101,7 +101,7 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
 <body>
 <header><div class="wrap">
   <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ee6d6"/><stop offset=".5" stop-color="#8a5cff"/><stop offset="1" stop-color="#ff4fd8"/></linearGradient></defs><rect width="40" height="40" rx="12" fill="#14141c"/><circle cx="15" cy="19" r="8.5" fill="none" stroke="url(#lg)" stroke-width="3"/><circle cx="25" cy="21" r="8.5" fill="none" stroke="url(#lg)" stroke-width="3" opacity=".85"/><path d="M9 33c3-3 7-4 11-4s8 1 11 4" fill="none" stroke="url(#lg)" stroke-width="2.4" stroke-linecap="round"/></svg>
-  <div class="brand" style="white-space:nowrap">Face<b>Flip</b><span class="tb">⚡ Turbo</span><small id="appv" style="opacity:.55;font-size:11px;margin-left:6px">v15</small></div>
+  <div class="brand" style="white-space:nowrap">Face<b>Flip</b><span class="tb">⚡ Turbo</span><small id="appv" style="opacity:.55;font-size:11px;margin-left:6px">v16</small></div>
   <div class="pill"><span class="dot" id="stDot"></span><span id="stTxt">Non avviato</span></div>
 </div></header>
 
@@ -182,7 +182,14 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
   </div>
   <div class="card">
     <h3 style="margin-bottom:6px"><span class="n">2</span>Movimento</h3>
-    <div class="row"><label>Volto<small>Movimenti naturali del viso (LivePortrait)</small></label><select id="aFace"><option value="vivo" selected>🙂 Vivo: respira e sbatte le palpebre</option><option value="sorriso">😄 Sorride</option><option value="guarda">👀 Si guarda intorno</option><option value="si">🙆 Annuisce</option><option value="parla">🗣️ Parla</option><option value="no">Fermo (solo camera)</option></select></div>
+    <div class="row"><label>Volto<small>Movimenti naturali del viso (LivePortrait)</small></label><select id="aFace"><option value="vivo" selected>🙂 Vivo: respira e sbatte le palpebre</option><option value="sorriso">😄 Sorride</option><option value="guarda">👀 Si guarda intorno</option><option value="si">🙆 Annuisce</option><option value="parla">🗣️ Parla</option><option value="copia">🎭 Copia da un video</option><option value="no">Fermo (solo camera)</option></select></div>
+    <div id="drvBox" class="hidden" style="margin:10px 0">
+      <p class="hint" style="margin:0 0 8px">Scegli un video con un volto ben visibile: la tua foto ne copia testa, occhi, bocca ed espressioni.</p>
+      <div id="drvDrop" class="drop">🎭<div>Tocca per scegliere il video da copiare</div></div>
+      <div class="hint" id="drvInfo" style="margin:8px 0 0"></div>
+      <div class="row"><label>Inizio<small id="drvStartTxt">0 s</small></label><input type="range" id="drvStart" min="0" max="0" step="0.1" value="0"></div>
+      <div class="row"><label>Audio del video</label><span class="sw"><input type="checkbox" id="drvAudio" checked><span></span></span></div>
+    </div>
     <div class="row"><label>Camera 3D<small>Movimento da film, calcolato dalla profondità della foto</small></label><select id="aCam"><option value="in" selected>🎥 Zoom avanti lento</option><option value="out">Zoom indietro</option><option value="orbit">Giro attorno</option><option value="pan">Carrellata laterale</option><option value="still">Ferma</option></select></div>
     <div class="row"><label>Durata<small id="aDurTxt">4 s</small></label><input type="range" id="aDur" min="2" max="8" step="1" value="4"></div>
     <div class="row"><label>Fluidità</label><select id="aFps"><option value="12">12 fps</option><option value="24" selected>24 fps cinema</option><option value="30">30 fps</option></select></div>
@@ -191,7 +198,7 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
     <div class="row"><label>Etichetta “Creato con IA”</label><span class="sw"><input type="checkbox" id="aLabel" checked><span></span></span></div>
     <div class="hint" id="aEst" style="margin:10px 0 0"></div>
   </div>
-  <label class="consent"><input type="checkbox" id="aConsent"><span>Ho il consenso della persona nella foto. Non userò il video per ingannare, diffamare o creare contenuti intimi.</span></label>
+  <label class="consent"><input type="checkbox" id="aConsent"><span>Ho il consenso della persona nella foto (e nel video da copiare, se lo uso). Non userò il video per ingannare, diffamare o creare contenuti intimi.</span></label>
   <button class="cta" id="aGo" disabled>🎬 Crea video</button>
   </div>
 
@@ -223,6 +230,7 @@ select{background:var(--card2);color:var(--tx);border:0;border-radius:10px;paddi
 <input type="file" id="fVid" accept="video/*">
 <input type="file" id="fGif" accept="image/gif">
 <input type="file" id="fAnim" accept="image/*">
+<input type="file" id="fDrv" accept="video/*">
 
 <script type="module">
 'use strict';
@@ -695,7 +703,7 @@ $('#go').onclick=async()=>{
 function openResult(r){
   cur=r;const st=$('#resStage');st.innerHTML='';
   if(r.type==='gif'){$('#resAnim').classList.add('hidden');$('#resSub').textContent='GIF pronta in '+fmtDur(r.secs)+(r.timing?'\n'+r.timing:'');$('#resSub').style.whiteSpace='pre-line';st.innerHTML=`<img alt="" src="${r.url}" style="display:block;max-width:100%;max-height:60vh">`;$('#resSheet').classList.remove('hidden');return}
-  if(r.type==='video'){$('#resAnim').classList.add('hidden');$('#resSub').textContent='Video pronto in '+fmtDur(r.secs)+(r.anim?' · foto animata, senza audio':' · con l\'audio originale')+(r.timing?'\n'+r.timing:'');$('#resSub').style.whiteSpace='pre-line';st.innerHTML=`<div style="position:relative"><video src="${r.url}" controls playsinline muted autoplay loop preload="auto" style="display:block;max-width:100%;max-height:60vh"></video>${r.anim?'':'<button class="btn2" id="resSnd" style="position:absolute;top:8px;right:8px;padding:6px 10px">🔇 Tocca per l\'audio</button>'}</div>`;
+  if(r.type==='video'){$('#resAnim').classList.add('hidden');$('#resSub').textContent='Video pronto in '+fmtDur(r.secs)+(r.anim===2?' · foto animata con l\'audio del video':r.anim?' · foto animata, senza audio':' · con l\'audio originale')+(r.timing?'\n'+r.timing:'');$('#resSub').style.whiteSpace='pre-line';st.innerHTML=`<div style="position:relative"><video src="${r.url}" controls playsinline muted autoplay loop preload="auto" style="display:block;max-width:100%;max-height:60vh"></video>${r.anim===1?'':'<button class="btn2" id="resSnd" style="position:absolute;top:8px;right:8px;padding:6px 10px">🔇 Tocca per l\'audio</button>'}</div>`;
     $('#resSheet').classList.remove('hidden');
     /* Android blocca l'avvio automatico con l'audio: parto muto e l'audio si accende con un tocco */
     const rv=st.querySelector('video');rv.muted=true;const go=()=>rv.play().catch(()=>{});go();rv.addEventListener('loadeddata',go,{once:true});
@@ -726,7 +734,7 @@ if(CRASHED)setTimeout(()=>toast('L\'app si era chiusa durante: '+({video:'un vid
 $('#resClose').onclick=()=>{$('#resSheet').classList.add('hidden');const v=$('#resStage video');if(v)v.pause()};
 let DL=null;
 /* app installabile e offline */
-const APPV='15';
+const APPV='16';
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{try{r.update()}catch(e){}}).catch(e=>console.warn('sw',e));
   /* quando arriva una versione nuova dell'app, la pagina si ricarica da sola una volta */
   let hadCtl=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadCtl&&!sessionStorage.getItem('ffupd')&&!document.querySelector('#procSheet:not(.hidden)')){sessionStorage.setItem('ffupd','1');location.reload()}hadCtl=true});
@@ -1054,6 +1062,35 @@ async function lpPrepare(c,f){
   P.er=[dratio(L,37,40,39,36),dratio(L,43,46,45,42)];P.lr=dratio(L,62,66,54,48);
   P.mpT=lpPts(P,P.ex,rotM(P.pitch,P.yaw,P.roll));return P}
 function lpPts(P,e,R){const s=new Float32Array(63);for(let k=0;k<21;k++)for(let i=0;i<3;i++){let v=0;for(let j=0;j<3;j++)v+=P.mp[k*3+j]*R[i][j];s[k*3+i]=P.scale*(v+e[k*3+i])+P.tr[i]}return s}
+/* 🎭 copia i movimenti: leggo posa ed espressione del volto in ogni fotogramma del video guida (LivePortrait, movimento relativo) */
+async function drvMotion(frames,P,onP){
+  const FS=frames.store,raw=[],c=document.createElement('canvas');let prev=null,seen=0;
+  for(let i=0;i<frames.length;i++){if(CANCEL)throw new Error('cancel');
+    const b=await FS.bmp(frames[i]);c.width=b.width;c.height=b.height;c.getContext('2d',{willReadFrequently:true}).drawImage(b,0,0);if(!FS.mem)b.close&&b.close();
+    let f=prev&&i%15?(await detectROI(c,[prev])):[];if(!f.length)f=await detect(c,.45);
+    if(f.length){prev=f[0];seen++;raw.push({L:await lm68(c,f[0]),img:c.getContext('2d').getImageData(0,0,c.width,c.height)})}else{prev=null;raw.push(null)}
+    onP(.4*(i+1)/frames.length)}
+  if(seen<Math.max(2,frames.length*.4))throw new Error('nel video da copiare non vedo bene un volto: scegline uno con il viso più grande e di fronte');
+  /* ritaglio: grandezza fissa e senza raddrizzare la testa, così le inclinazioni si copiano */
+  const mid=(L,a,z)=>{let x=0,y=0;for(let i=a;i<z;i++){x+=L[i][0];y+=L[i][1]}return[x/(z-a),y/(z-a)]};
+  const geo=raw.map(r=>{if(!r)return null;const e=[mid(r.L,36,42),mid(r.L,42,48)],m=mid(r.L,48,60),ec=[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2];return{c:[(ec[0]+m[0])/2,(ec[1]+m[1])/2],s:Math.max(Math.hypot(e[0][0]-e[1][0],e[0][1]-e[1][1]),Math.hypot(ec[0]-m[0],ec[1]-m[1]))}});
+  const ss=geo.filter(Boolean).map(g=>g.s).sort((a,b)=>a-b),sz=ss[ss.length>>1];
+  const k=.246*512/1.5/sz,out=[];
+  for(let i=0;i<raw.length;i++){if(CANCEL)throw new Error('cancel');const r=raw[i];if(!r){out.push(null);continue}
+    let cx=0,cy=0,n=0;for(let j=i-1;j<=i+1;j++)if(geo[j]){const w=j===i?2:1;cx+=geo[j].c[0]*w;cy+=geo[j].c[1]*w;n+=w}cx/=n;cy/=n;
+    const Mx=[[k,0,256-k*cx],[0,k,.602*512-k*cy]],c256=half(cropRep(r.img.data,r.img.width,r.img.height,Mx,512),512);r.img=null;
+    const m=await M.lpenc.run({input:toTensor(c256,0,1/255,256)}),L=r.L;
+    out.push({p:m.pitch.data[0],y:m.yaw.data[0],r:m.roll.data[0],ex:Float32Array.from(m.expression.data),lr:dratio(L,62,66,54,48),er:(dratio(L,37,40,39,36)+dratio(L,43,46,45,42))/2});
+    onP(.4+.6*(i+1)/raw.length);if(i%2===0)await frame()}
+  /* fotogrammi senza volto: uso il più vicino */
+  for(let i=0;i<out.length;i++)if(!out[i]){let d=1;while(!(out[i-d]&&!out[i-d].fill)&&!(out[i+d]&&!out[i+d].fill)&&d<out.length)d++;const q=(out[i-d]&&!out[i-d].fill)?out[i-d]:out[i+d];out[i]={...q,fill:1}}
+  /* punto di partenza: il momento del video che somiglia di più alla foto (bocca, occhi, testa) */
+  const med=q=>{const a=out.map(o=>o[q]).sort((x,y)=>x-y);return a[a.length>>1]},mp=med('p'),my=med('y'),mr=med('r'),pe=(P.er[0]+P.er[1])/2;
+  let ref=out[0],bc=1e9;for(const o of out){const co=3*Math.abs(o.lr-P.lr)+3*Math.abs(o.er-pe)+(Math.abs(o.p-mp)+Math.abs(o.y-my)+Math.abs(o.r-mr))/40;if(co<bc){bc=co;ref=o}}
+  const cl=(v,m)=>Math.max(-m,Math.min(m,v)),N=out.length;
+  return out.map((o,i)=>{const a=out[Math.max(0,i-1)],b=out[Math.min(N-1,i+1)],sm=q=>(a[q]+2*o[q]+b[q])/4-ref[q],dex=new Float32Array(63);for(let j=0;j<63;j++)dex[j]=o.ex[j]-ref.ex[j];
+    return{pitch:cl(sm('p'),25),yaw:cl(sm('y'),32),roll:cl(sm('r'),25),dex}})}
+const drvDist=(a,b)=>{let m=Math.max(Math.abs(a.pitch-b.pitch),Math.abs(a.yaw-b.yaw),Math.abs(a.roll-b.roll))/.5;for(let j=0;j<63;j++)m=Math.max(m,Math.abs(a.dex[j]-b.dex[j])/.0015);return m};
 /* un fotogramma del volto con i movimenti richiesti */
 function lpCheck(cc,ref){const g=cc.getContext('2d').getImageData(128,128,256,256).data;let d=0,n=0;
   for(let y=0;y<256;y+=2)for(let x=0;x<256;x+=2){const i=(y*256+x)*4,j=((y+128)*512+x+128)*4;for(let k=0;k<3;k++){d+=Math.abs(g[i+k]-ref.data[j+k]);n++}}return d/n}
@@ -1062,6 +1099,7 @@ async function lpFrame(P,q){
   const sm=q.smile||0;if(sm>0){E(20,1,-.015*sm);E(14,1,-.025*sm);E(17,1,.01*sm);E(17,2,.004*sm);E(3,1,-.0045*sm);E(7,1,-.0045*sm)}
   const gh=q.gh||0,gv=q.gv||0;E(11,0,(gh>0?.015:.02)*gh);E(15,0,(gh>0?.02:.015)*gh);E(1,1,.0025*gv);E(2,1,-.0025*gv);E(11,1,-.01*gv);E(13,1,-.005*gv);E(15,1,-.01*gv);E(16,1,-.005*gv);
   const eb=q.brow||0;if(eb>0){E(1,1,.015*eb);E(2,1,-.02*eb)}
+  if(q.dex)for(let i=0;i<63;i++)e[i]+=q.dex[i];
   for(let i=0;i<63;i++)e[i]=Math.min(EXPMAX[i],Math.max(EXPMIN[i],e[i]));
   const src=lpPts(P,e,rotM(P.pitch+(q.pitch||0),P.yaw+(q.yaw||0),P.roll+(q.roll||0)));
   const eo=q.eye||0,lo=q.lip||0,ei=new Float32Array(66),li=new Float32Array(65);ei.set(P.mpT);li.set(P.mpT);
@@ -1121,30 +1159,35 @@ function camWarp(s,o,D,W,H,cam){const iz=1/cam.zoom,S=Math.max(W,H),tx=cam.tx*S,
     for(let k=0;k<3;k++)o[j+k]=(s[i+k]*(1-fx)+s[i+4+k]*fx)*(1-fy)+(s[i+W4+k]*(1-fx)+s[i+W4+4+k]*fx)*fy;o[j+3]=255}}
 async function encodeFrames(frames,info,onP){
   if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream)throw new Error('Questo telefono non può creare video da qui: scegli il formato GIF');
-  const rec=document.createElement('canvas');rec.width=info.W;rec.height=info.H;const rx=rec.getContext('2d');const stream=rec.captureStream(info.fps);
-  let mime='';for(const m of['video/mp4;codecs=avc1.42E01E','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'])try{if(MediaRecorder.isTypeSupported(m)){mime=m;break}}catch(e){}
+  const rec=document.createElement('canvas');rec.width=info.W;rec.height=info.H;const rx=rec.getContext('2d');const stream=rec.captureStream(info.fps);let aSrc=null;
+  if(info.aBuf&&info.aCtx)try{const d=info.aCtx.createMediaStreamDestination();aSrc=info.aCtx.createBufferSource();aSrc.buffer=info.aBuf;aSrc.connect(d);d.stream.getAudioTracks().forEach(t=>stream.addTrack(t))}catch(e){aSrc=null}
+  let mime='';for(const m of[...(aSrc?['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus']:[]),'video/mp4;codecs=avc1.42E01E','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'])try{if(MediaRecorder.isTypeSupported(m)){mime=m;break}}catch(e){}
   const get=i=>frames.store.bmp(frames[i]);let b=await get(0);rx.drawImage(b,0,0);if(!frames.store.mem)b.close&&b.close();
   const mr=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:info.H>=1000?12e6:8e6}:{}),chunks=[];mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-  mr.start(250);const t0=performance.now();
+  if(aSrc)try{await info.aCtx.resume()}catch(e){}mr.start(250);const t0=performance.now();if(aSrc)try{aSrc.start(0,info.aStart,info.aDur)}catch(e){}
   for(let i=0;i<frames.length;i++){if(CANCEL)break;b=await get(i);rx.drawImage(b,0,0);if(!frames.store.mem)b.close&&b.close();onP((i+1)/frames.length);
     const tgt=t0+(i+1)*1000/info.fps;await sleep(Math.max(0,tgt-performance.now()))}
   await sleep(120);const st=once(mr,'stop',10000);mr.stop();await st;if(CANCEL)throw new Error('cancel');
   return new Blob(chunks,{type:(mr.mimeType||mime||'video/webm').split(';')[0]})}
-function animOpts(){return{face:$('#aFace').value,cam:$('#aCam').value,T:+$('#aDur').value,fps:+$('#aFps').value,res:+$('#aRes').value,fmt:$('#aFmt').value,label:$('#aLabel').checked}}
-function faceFps(o){return Math.min(o.fps,o.face==='parla'?12:8)}
+function animOpts(){const cp=$('#aFace').value==='copia',st=+$('#drvStart').value;const o_=animOpts0();if(cp&&DRV.url){o_.start=st;o_.T=Math.max(.5,Math.min(o_.T,DRV.dur-st));o_.audio=$('#drvAudio').checked}return o_}
+function animOpts0(){return{face:$('#aFace').value,cam:$('#aCam').value,T:+$('#aDur').value,fps:+$('#aFps').value,res:+$('#aRes').value,fmt:$('#aFmt').value,label:$('#aLabel').checked}}
+function faceFps(o){return Math.min(o.fps,o.face==='copia'?10:o.face==='parla'?12:8)}
+const DRV={file:null,url:null,dur:0,w:0,h:0};
 function animEst(){const o=animOpts();if(!A.img){$('#aEst').textContent='';return}
   const known=+(localStorage.getItem('ff_lpms')||0),per=known||(navigator.gpu?2500:40000),nk=(A.face&&o.face!=='no')?Math.ceil(o.T*faceFps(o))+1:0;
   const sec=nk*per/1000+o.T*o.fps*(o.cam==='still'?.03:.12)+(o.fmt==='video'?o.T:o.T*o.fps*.05)+3;
   $('#aEst').textContent=`Tempo stimato: circa ${fmtDur(sec)}`+(known?'':' (la prima volta scarica anche circa 180 MB di modelli)')+(nk&&per>15000?' · Sul tuo telefono il volto animato è lento: per fare prima scegli “Fermo (solo camera)” o una durata più corta':'')}
-function animValidate(){$('#aGo').disabled=!(M.ready&&A.img&&$('#aConsent').checked);animEst()}
+function animValidate(){const cp=$('#aFace').value==='copia';$('#drvBox').classList.toggle('hidden',!cp);$('#aGo').disabled=!(M.ready&&A.img&&$('#aConsent').checked&&(!cp||(DRV.url&&A.face)));animEst()}
 async function setAnimImage(img,url){
   A.img=img;if(A.url&&A.url!==url)try{URL.revokeObjectURL(A.url)}catch(e){}A.url=url;A.face=null;
   const d=$('#aDrop');d.className='picker';d.innerHTML=`<img alt="" src="${url}" style="display:block;width:100%;max-height:340px;object-fit:contain"><span class="chg">Cambia</span>`;d.onclick=()=>needAI()&&$('#fAnim').click();
   try{const c=toCanvas(img,1280);const f=await detect(c,.5);A.face=f.length?f[0]:null;
-    $('#aInfo').textContent=f.length?'🙂 Volto trovato: prenderà vita'+(f.length>1?' (animo il più grande)':''):'Nessun volto trovato: si muoverà solo la camera 3D'}catch(e){console.warn(e)}
+    $('#aInfo').textContent=f.length?'🙂 Volto trovato: prenderà vita'+(f.length>1?' (animo il più grande)':''):'Nessun volto trovato: si muoverà solo la camera 3D (“Copia da un video” non è possibile con questa foto)'}catch(e){console.warn(e)}
   animValidate()}
 async function runAnim(){
-  const o=animOpts();if(!A.img)return;CANCEL=false;const t0=performance.now();CJ.set('anima');await freeModels(['hrf','lpenc','lpgen','lpgen32','dep']);
+  const o=animOpts();if(!A.img)return;CANCEL=false;const t0=performance.now();CJ.set('anima');const copy=o.face==='copia';let aBuf=null,aCtx=null;
+  if(copy&&o.audio&&o.fmt==='video')try{const AC=window.AudioContext||window.webkitAudioContext;aCtx=new AC();aCtx.resume()}catch(e){}
+  await freeModels(copy?['hrf','lpenc']:['hrf','lpenc','lpgen','lpgen32','dep']);
   let wl=null;try{wl=await Promise.race([navigator.wakeLock?.request('screen'),sleep(1500).then(()=>null)])}catch(e){}
   $('#procSheet').classList.remove('hidden');$('#procStage').classList.remove('hidden');$('#procCancel').classList.remove('hidden');pbar(0,'Preparo',0);$('#procHint').textContent='Tieni lo schermo acceso e non uscire dall\'app.';
   try{
@@ -1152,18 +1195,29 @@ async function runAnim(){
     const W=even(iw*sc),H=even(ih*sc),base=document.createElement('canvas');base.width=W;base.height=H;base.getContext('2d').drawImage(A.img,0,0,W,H);
     const useFace=o.face!=='no'&&!!A.face,useCam=o.cam!=='still';
     const dl=async(n,l)=>{try{await ensureExtra(n,l)}catch(e){console.warn(n,e);throw new Error(navigator.onLine?('download non riuscito: '+l):('senza internet: '+l+' non è ancora nel telefono. Collegati una volta e riprova'))}};
-    if(useFace){await dl('hrf','i punti del volto');await dl('lpenc','il modello che anima il volto (1 di 2)');await dl(await lpgName(),'il modello che anima il volto (2 di 2)')}
-    if(useCam)await dl('dep','il modello della profondità 3D');
+    if(useFace){await dl('hrf','i punti del volto');await dl('lpenc','il modello che anima il volto (1 di 2)');if(!copy)await dl(await lpgName(),'il modello che anima il volto (2 di 2)')}
+    if(useCam&&!copy)await dl('dep','il modello della profondità 3D');
     try{localStorage.setItem('ff_anim','1')}catch(e){}
     let P=null,face=null;
     if(useFace){pbar(.02,'Studio il volto',0);await frame();const f=(await detect(base,.5))[0];if(f){P=await lpPrepare(base,f);face={cx:P.nose[0],cy:P.nose[1],d:.5}}}
+    let mot=null;
+    if(copy){if(!P)throw new Error('nella foto non trovo un volto');
+      const v=$('#drvDrop video');v.loop=false;v.muted=true;await vMeta(v);const k=Math.min(1,640/Math.max(DRV.w,DRV.h)),fr=await extractFrames(v,o.start,o.T,faceFps(o),even(DRV.w*k),even(DRV.h*k),p=>pbar(.02+.04*p,'Leggo il video da copiare',0));
+      mot=await drvMotion(fr,P,p=>pbar(.06+.08*p,'Studio movimenti ed espressioni',0));fr.forEach(x=>fr.store.free(x));
+      if(aCtx)try{aBuf=await aCtx.decodeAudioData(await (await fetch(DRV.url)).arrayBuffer())}catch(e){aBuf=null}
+      /* libero la memoria prima di caricare il modello grande */
+      await freeModels([]);await dl(await lpgName(),'il modello che anima il volto (2 di 2)')}
+    if(useCam&&copy)await dl('dep','il modello della profondità 3D');
     let D=null;if(useCam){pbar(.04,'Calcolo la profondità 3D',0);await frame();D=await depthMap(base,W,H);if(face){const i=Math.round(face.cy)*W+Math.round(face.cx);face.d=D[Math.min(D.length-1,Math.max(0,i))]}}
-    const N=Math.max(2,Math.round(o.T*o.fps)),FF=faceFps(o),NK=P?Math.ceil(o.T*FF)+1:0,keys=[];
+    const N=Math.max(2,Math.round(o.T*o.fps)),FF=faceFps(o),NK=mot?mot.length:P?Math.ceil(o.T*FF)+1:0,keys=[],q0=k=>mot?mot[k]:faceMotion(o.face,Math.min(o.T,k/FF),o.T);let lastQ=null,lastCC=null,made=0;
     const pF=P?.8:0,tk=performance.now(),pc=$('#procCanvas');pc.width=W;pc.height=H;const px=pc.getContext('2d');
     for(let k=0;k<NK;k++){if(CANCEL)throw new Error('cancel');const s=Math.min(o.T,k/FF);
-      let cc=await lpFrame(P,faceMotion(o.face,s,o.T));
+      if(mot&&k===0){/* prova con il volto fermo: serve solo al controllo della grafica */
+        const t0c=await lpFrame(P,{});M.lpCheck=lpCheck(t0c,P.c512);if(M.lpCheck>25&&EPC[M.lpgN]==='webgpu'){toast('La grafica del telefono sbaglia questo calcolo: passo al processore (più lento)',6000);EPC[M.lpgN]='wasm';saveEPC();try{await M[M.lpgN].release()}catch(e){}M[M.lpgN]=null;await ensureExtra(M.lpgN,'il modello che anima il volto')}}
+      /* se il volto non si è quasi mosso riuso il disegno di prima: molto più veloce */
+      const q=q0(k),same=mot&&lastQ&&drvDist(q,lastQ)<1;let cc=same?lastCC:await lpFrame(P,q);if(!same){lastQ=q;lastCC=cc;made++}
       /* controllo di sicurezza: il primo fotogramma deve somigliare alla foto; se la grafica sbaglia i calcoli passo al processore */
-      if(k===0){const bad=lpCheck(cc,P.c512);M.lpCheck=bad;if(bad>25&&EPC[M.lpgN]==='webgpu'){toast('La grafica del telefono sbaglia questo calcolo: passo al processore (più lento)',6000);
+      if(k===0&&!mot){const bad=lpCheck(cc,P.c512);M.lpCheck=bad;if(bad>25&&EPC[M.lpgN]==='webgpu'){toast('La grafica del telefono sbaglia questo calcolo: passo al processore (più lento)',6000);
         EPC[M.lpgN]='wasm';saveEPC();try{await M[M.lpgN].release()}catch(e){}M[M.lpgN]=null;await ensureExtra(M.lpgN,'il modello che anima il volto');cc=await lpFrame(P,faceMotion(o.face,s,o.T))}}
       keys.push(await createImageBitmap(cc));
       const el=(performance.now()-tk)/1000;pbar(.05+pF*(k+1)/NK,`Il volto prende vita: ${k+1} di ${NK}`,el/(k+1)*(NK-k-1)+N*.1);
@@ -1174,21 +1228,22 @@ async function runAnim(){
     const FS=FrameStore(W,H,N),res=[];res.store=FS;const tc=performance.now();
     for(let i=0;i<N;i++){if(CANCEL)throw new Error('cancel');const s=i/o.fps;
       wx.drawImage(base,0,0);
-      if(P){const kf=Math.min(NK-1,s*FF),k0=Math.floor(kf),a=kf-k0;drawInv(work,keys[k0],P.Mx);if(a>.02&&k0+1<NK){wx.save();wx.globalAlpha=a;drawInv(work,keys[k0+1],P.Mx);wx.restore()}}
+      if(P){const kf=Math.min(NK-1,s*FF),kb=Math.floor(kf),k1=Math.min(NK-1,kb+1),jump=mot&&(Math.abs(mot[kb].yaw-mot[k1].yaw)>1.5||Math.abs(mot[kb].roll-mot[k1].roll)>1||Math.abs(mot[kb].pitch-mot[k1].pitch)>1.5),k0=jump?Math.round(kf):kb,a=jump?0:kf-kb;/* testa in movimento veloce: niente dissolvenza, altrimenti si vede doppia */drawInv(work,keys[k0],P.Mx);if(a>.02&&k0+1<NK){wx.save();wx.globalAlpha=a;drawInv(work,keys[k0+1],P.Mx);wx.restore()}}
       const cam=useCam?camAt(o.cam,i/(N-1),W,H,face):null;
       if(cam){camWarp(wx.getImageData(0,0,W,H).data,oimg.data,D,W,H,cam);ox.putImageData(oimg,0,0)}else ox.drawImage(work,0,0);
       if(o.label)label(outc);if(window.__FF_CAP)window.__FF_CAP.push(outc.toDataURL('image/jpeg',.95));res.push(await FS.put(outc));px.drawImage(outc,0,0);
       if(i%2===0){const el=(performance.now()-tc)/1000;pbar(.05+pF+(.95-pF-.1)*(i+1)/N,`Scena 3D: fotogramma ${i+1} di ${N}`,el/(i+1)*(N-i-1)+(isGif?N*.05:o.T));await frame()}}
     keys.forEach(b=>b.close&&b.close());
+    /* anteprima prima di creare il file: la GIF libera i fotogrammi mentre lavora */
+    const th=document.createElement('canvas');th.width=240;th.height=Math.round(240*H/W);const mid=await FS.bmp(res[Math.floor(N/2)]);th.getContext('2d').drawImage(mid,0,0,th.width,th.height);if(!FS.mem)mid.close&&mid.close();
     let blob;
     if(isGif){pbar(.9,'Creo la GIF',0);const del=new Array(N).fill(Math.round(1000/o.fps));blob=await encodeGif(res,W,H,del,p=>pbar(.9+.1*p))}
-    else{pbar(.9,'Monto il video',0);blob=await encodeFrames(res,{W,H,fps:o.fps},p=>pbar(.9+.1*p))}
-    const th=document.createElement('canvas');th.width=240;th.height=Math.round(240*H/W);const mid=await FS.bmp(res[Math.floor(N/2)]);th.getContext('2d').drawImage(mid,0,0,th.width,th.height);if(!FS.mem)mid.close&&mid.close();
+    else{pbar(.9,'Monto il video',0);blob=await encodeFrames(res,{W,H,fps:o.fps,aBuf,aCtx,aStart:o.start||0,aDur:o.T},p=>pbar(.9+.1*p))}
     if(!isGif)res.forEach(x=>FS.free(x));
-    cur={type:isGif?'gif':'video',anim:1,timing:P?`Volto: ${Math.round(M.lpMs)} ms per fotogramma`:'',blob,url:URL.createObjectURL(blob),thumb:th.toDataURL('image/jpeg',.8),ext:isGif?'gif':(/mp4/.test(blob.type)?'mp4':'webm'),id:Date.now(),secs:(performance.now()-t0)/1000};
+    cur={type:isGif?'gif':'video',anim:aBuf&&!isGif?2:1,timing:P?`Volto: ${Math.round(M.lpMs)} ms per fotogramma`:'',blob,url:URL.createObjectURL(blob),thumb:th.toDataURL('image/jpeg',.8),ext:isGif?'gif':(/mp4/.test(blob.type)?'mp4':'webm'),id:Date.now(),secs:(performance.now()-t0)/1000};
     GAL.unshift(cur);galSave(cur);$('#procSheet').classList.add('hidden');openResult(cur);renderGal();
   }catch(e){$('#procSheet').classList.add('hidden');if(e.message==='cancel')toast('Annullato');else{console.error(e);toast('Errore: '+(e.message||e),7000)}}
-  finally{CJ.clear();$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}}
+  finally{CJ.clear();try{aCtx&&aCtx.close()}catch(e){}const dv=$('#drvDrop video');if(dv){dv.loop=true;dv.play().catch(()=>{})}$('#procStage').classList.add('hidden');try{wl&&wl.release()}catch(e){}}
 }
 $$('#appSeg button').forEach(b=>b.onclick=()=>{APP=b.dataset.app;$$('#appSeg button').forEach(x=>x.classList.toggle('on',x===b));$('#swapBox').classList.toggle('hidden',APP!=='swap');$('#animBox').classList.toggle('hidden',APP!=='anim');animValidate()});
 $('#aDrop').onclick=()=>needAI()&&$('#fAnim').click();
@@ -1197,10 +1252,17 @@ $('#fAnim').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f
     const url=URL.createObjectURL(await new Promise(r=>c.toBlob(r,'image/jpeg',.95)));await setAnimImage(await imgFromUrl(url),url)}catch(err){toast(err.message||String(err))}finally{busyEnd()}};
 $('#aConsent').onchange=animValidate;
 ['aFace','aCam','aDur','aFps','aRes','aFmt'].forEach(id=>$('#'+id).addEventListener('input',()=>{$('#aDurTxt').textContent=$('#aDur').value+' s';animEst()}));
+$('#aFace').addEventListener('change',()=>{if($('#aFace').value==='copia')$('#aCam').value='still';animValidate()});
+$('#drvDrop').onclick=()=>needAI()&&$('#fDrv').click();
+$('#drvStart').addEventListener('input',()=>{const t=+$('#drvStart').value;$('#drvStartTxt').textContent=t.toFixed(1).replace('.',',')+' s';const v=$('#drvDrop video');if(v)try{v.currentTime=t}catch(e){}animEst()});
+$('#fDrv').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const ov=await openVideoFile(f);if(!ov)return;
+  if(DRV.url)try{URL.revokeObjectURL(DRV.url)}catch(_){}Object.assign(DRV,{file:f,url:ov.url,dur:ov.info.dur,w:ov.info.w,h:ov.info.h});
+  const d=$('#drvDrop');d.className='picker';d.onclick=null;d.innerHTML=`<video src="${ov.url}" muted playsinline loop autoplay style="display:block;width:100%;max-height:260px"></video><span class="chg">Cambia</span>`;d.querySelector('.chg').onclick=()=>$('#fDrv').click();
+  const st=$('#drvStart');st.max=Math.max(0,DRV.dur-1).toFixed(1);st.value=0;$('#drvStartTxt').textContent='0 s';$('#drvInfo').textContent=`Video di ${DRV.dur.toFixed(1).replace('.',',')} s · copio i secondi scelti in “Durata”`;animValidate()};
 $('#aGo').onclick=runAnim;
 $('#resAnim').onclick=async()=>{if(!cur||!cur.blob)return;const url=URL.createObjectURL(cur.blob);const img=await imgFromUrl(url);$('#resSheet').classList.add('hidden');$('#appSeg button[data-app=anim]').click();await setAnimImage(img,url);$('#animBox').scrollIntoView({behavior:'smooth'})};
 
-window.__FF={get ORT(){return ort},packed:async n=>{const meta=await getJSON('m/'+n+'q.json');const nb=()=>{};return assemble(await getFile(n+'.skel',nb),await getFile((Q8OF[n]||n)+'.q8',nb),meta,nb)},M,T,detect,refineKps,ensureExtra,lpPrepare,lpFrame,depthMap,camWarp,faceMotion,A,ensureSwap,swapFace,affineLS,FACES:()=>FACES,ensureHSModels:async()=>{await ensureExtra('hsarc','x');await ensureExtra('hs','x')},get ortT(){return ort.Tensor}};
+window.__FF={get ORT(){return ort},packed:async n=>{const meta=await getJSON('m/'+n+'q.json');const nb=()=>{};return assemble(await getFile(n+'.skel',nb),await getFile((Q8OF[n]||n)+'.q8',nb),meta,nb)},M,T,detect,refineKps,ensureExtra,lpPrepare,lpFrame,depthMap,camWarp,faceMotion,drvMotion,extractFrames,A,DRV,ensureSwap,swapFace,affineLS,FACES:()=>FACES,ensureHSModels:async()=>{await ensureExtra('hsarc','x');await ensureExtra('hs','x')},get ortT(){return ort.Tensor}};
 </script>
 </body>
 </html>
